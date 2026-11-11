@@ -1,11 +1,6 @@
-x-kudu-environment: &kudu-environment
-  DATABASE_URL: "postgresql://${POSTGRES_USER:-kudu}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-kudu}"
+x-kudu-common-environment: &kudu-common-environment
   NODE_ENV: production
   LOG_LEVEL: ${LOG_LEVEL:-info}
-  KUDU_AUTH_PASSWORD_HASH: ${KUDU_AUTH_PASSWORD_HASH:-}
-  SESSION_SECRET: ${SESSION_SECRET:-}
-  KUDU_COOKIE_SECURE: ${KUDU_COOKIE_SECURE:-true}
-  KUDU_REST_TRUSTED_HOSTS: ${KUDU_REST_TRUSTED_HOSTS:-}
 
 services:
   db:
@@ -45,7 +40,12 @@ services:
       - path: .env.sources
         required: false
     environment:
-      <<: *kudu-environment
+      <<: *kudu-common-environment
+      DATABASE_URL: "postgresql://${KUDU_APP_DB_USER:-kudu_app}:${KUDU_APP_DB_PASSWORD:?Set KUDU_APP_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-kudu}"
+      KUDU_AUTH_PASSWORD_HASH: ${KUDU_AUTH_PASSWORD_HASH:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      KUDU_COOKIE_SECURE: ${KUDU_COOKIE_SECURE:-true}
+      KUDU_REST_TRUSTED_HOSTS: ${KUDU_REST_TRUSTED_HOSTS:-}
       HOST: 0.0.0.0
       PORT: 3000
       KUDU_IMPORT_DIRECTORY: /imports
@@ -53,6 +53,16 @@ services:
       - ${KUDU_IMPORT_HOST_DIRECTORY:-./imports}:/imports:ro
     ports:
       - "127.0.0.1:3000:3000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -67,7 +77,35 @@ services:
     cap_drop:
       - ALL
     environment:
-      <<: *kudu-environment
+      <<: *kudu-common-environment
+      KUDU_MIGRATION_DATABASE_URL: "postgresql://${KUDU_MIGRATOR_DB_USER:-kudu_migrator}:${KUDU_MIGRATOR_DB_PASSWORD:?Set KUDU_MIGRATOR_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-kudu}"
+      KUDU_RUNTIME_DATABASE_ROLE: ${KUDU_APP_DB_USER:-kudu_app}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  provision-roles:
+    profiles: ["operations"]
+    image: kudu:${KUDU_VERSION:-0.1.0}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        KUDU_VERSION: ${KUDU_VERSION:-0.1.0}
+      secrets:
+        - corporate-ca
+    command: ["node", "backend/dist/provision-postgres-roles.js"]
+    restart: "no"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      <<: *kudu-common-environment
+      KUDU_POSTGRES_ADMIN_DATABASE_URL: "postgresql://${POSTGRES_USER:-kudu}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-kudu}"
+      KUDU_MIGRATION_DATABASE_URL: "postgresql://${KUDU_MIGRATOR_DB_USER:-kudu_migrator}:${KUDU_MIGRATOR_DB_PASSWORD:?Set KUDU_MIGRATOR_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-kudu}"
+      DATABASE_URL: "postgresql://${KUDU_APP_DB_USER:-kudu_app}:${KUDU_APP_DB_PASSWORD:?Set KUDU_APP_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-kudu}"
     depends_on:
       db:
         condition: service_healthy

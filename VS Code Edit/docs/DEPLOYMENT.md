@@ -13,24 +13,49 @@ The production target is Docker Compose v2.24 or newer on Ubuntu LTS or Debian s
    chmod 600 .env
    ```
 
-2. Set `POSTGRES_PASSWORD` to a strong private URL-safe value (letters and numbers avoid URL-encoding errors). Generate and set `KUDU_AUTH_PASSWORD_HASH` and `SESSION_SECRET` as described below. The scrypt hash contains `$`; quote the complete value with single quotes when storing it in `.env`. Replit Secrets or a protected environment may store the raw value without shell quoting. Keep `.env` out of Git and image bundles.
-3. Keep `KUDU_COOKIE_SECURE=true` and set `KUDU_VERSION` to the release tag being deployed. Create `imports/` if local files will be imported.
-4. Build the app image and start Compose:
+2. Replace the placeholders for `POSTGRES_PASSWORD`, `KUDU_APP_DB_PASSWORD`, and `KUDU_MIGRATOR_DB_PASSWORD` with distinct private URL-safe passwords. Generate each with `openssl rand -hex 32`. `POSTGRES_PASSWORD` is the PostgreSQL bootstrap administrator credential. The app and migration passwords belong to separate, restricted roles. Existing PostgreSQL volumes retain their current administrator password; changing `.env` does not rotate it.
+3. Generate and set `KUDU_AUTH_PASSWORD_HASH` and `SESSION_SECRET` as described below. The scrypt hash contains `$`; quote the complete value with single quotes when storing it in `.env`. Replit Secrets or a protected environment may store the raw value without shell quoting. Keep `.env` out of Git and image bundles.
+4. Keep `KUDU_COOKIE_SECURE=true` and set `KUDU_VERSION` to the release tag being deployed. Create `imports/` if local files will be imported.
+5. For a **fresh PostgreSQL volume**, build and start only the database first, then explicitly provision the roles:
 
    ```sh
-   mkdir -p imports
-   docker compose up --build -d
+   docker compose build app migrate provision-roles
+   docker compose up -d db
+   docker compose run --rm -e KUDU_POSTGRES_PROVISION_MODE=fresh provision-roles
+   docker compose up -d
    ```
 
-   Compose waits for PostgreSQL health, runs the one-shot `migrate` service, and starts the app only after migrations succeed. A migration error prevents the app from starting. The migration runner checks checksums and uses a PostgreSQL advisory lock to serialize concurrent migration attempts.
+   The explicit provisioner creates `kudu_migrator` and `kudu_app` if needed, creates the `kudu` schema owned by the migration role, and does not run migrations. Compose then waits for PostgreSQL health, runs the one-shot migration service, and starts the app only after migrations and runtime grants succeed. A migration or grant failure prevents app startup. Migration checksums and the advisory lock remain in effect.
 
-5. Check `docker compose ps`, review `docker compose logs --tail=100 migrate app db`, and verify `http://localhost:3000/healthz` plus `http://localhost:3000/api/v1/health`.
+   `docker compose ps` reports app readiness using `/api/v1/health`, which checks the database; `/healthz` is a liveness endpoint and does not prove database readiness. Review `docker compose logs --tail=100 provision-roles migrate app db`. An unhealthy status is a signal to inspect the service; Compose does not automatically restart a process solely because it is unhealthy.
 
 Compose binds the app and PostgreSQL ports to `127.0.0.1`; PostgreSQL is not publicly exposed. The app listens on `0.0.0.0` inside its container so the loopback host mapping can reach it. For remote browser access, terminate HTTPS at a trusted same-host reverse proxy and keep Kudu bound to loopback. No proxy or TLS service is included. Production configuration rejects disabled Secure cookies; direct loopback HTTP is for isolated development only.
 
+### Existing PostgreSQL volume role upgrade
+
+Do not use `fresh` mode on a volume that already contains Kudu tables. The existing-volume procedure changes schema/object ownership and grants, but does not update existing role passwords, delete rows, or rewrite migration history. Back up the database first and have a PostgreSQL administrator review the planned role names and current permissions.
+
+1. Keep the existing `POSTGRES_USER` and `POSTGRES_PASSWORD` values that authenticate to the initialized volume. Set new, distinct `KUDU_APP_DB_PASSWORD` and `KUDU_MIGRATOR_DB_PASSWORD` values in the protected `.env`. Do not change credentials just by editing environment values.
+2. Stop the application, but leave PostgreSQL and its named volume intact:
+
+   ```sh
+   docker compose stop app
+   docker compose build app migrate provision-roles
+   docker compose run --rm \
+     -e KUDU_POSTGRES_PROVISION_MODE=existing \
+     -e KUDU_CONFIRM_EXISTING_POSTGRES_ROLE_PROVISIONING=YES \
+     provision-roles
+   docker compose up -d
+   ```
+
+   The `YES` confirmation is required for existing-volume provisioning. The provisioner creates a role only if it is absent, never changes a role password, and refuses elevated or inherited role memberships. It transfers ownership of the existing `kudu` schema objects to the migration role, removes public access to that application schema, and narrows the runtime role to the explicit application grants. It does not use `DROP`, `TRUNCATE`, `REASSIGN OWNED`, or data-table updates.
+3. Verify both app and database health and inspect `provision-roles`, `migrate`, and `app` logs. If provisioning fails, preserve the volume and backup; fix the administrator or role configuration and retry only after reviewing the reported state. Do not use `docker compose down -v` as recovery.
+
+The role provisioning service is in the `operations` profile and runs only when explicitly invoked. Neither normal `docker compose up` nor a changed `POSTGRES_*` environment automatically provisions or rotates roles on an existing volume. If a role already exists with unexpected attributes, memberships, password, or unsupported schema objects, the script stops for manual DBA review.
+
 The container gets configuration from Compose at runtime. Docker builds reinstall the standard CA bundle and keep TLS verification enabled. If a TLS-inspection proxy requires an additional trusted CA, provide the approved PEM bundle through `KUDU_DOCKER_CA_CERT`; Compose mounts it as a BuildKit build secret only during dependency downloads. It is not a Docker build argument and is not copied into the runtime image. Keep the certificate out of `.env`, the repository, and image archives. See [Local Docker certificate handling](LOCAL-DOCKER.md#docker-build-certificates) for export, retry, and removal steps.
 
-`.env`, `.env.sources`, local imports, certificates, and database dumps are excluded from the Docker build context. Production requires a valid auth hash, a session secret, database settings, and `KUDU_COOKIE_SECURE=true`; missing or invalid authentication configuration produces an actionable startup error before the app or migration runner can access the database.
+`.env`, `.env.sources`, local imports, certificates, and database dumps are excluded from the Docker build context. The app requires a valid auth hash, session secret, runtime database URL, and `KUDU_COOKIE_SECURE=true` in production. The one-shot migration service receives only the migration database credential and runtime role name; it does not need browser-authentication secrets.
 
 `KUDU_LOCAL_MODE=true` is a development/local-only switch for the no-login Local Web Edition. It is not a production deployment option: the backend rejects it whenever `NODE_ENV=production` and rejects any non-loopback application bind. The production `docker-compose.yml` does not enable local mode. A separate, explicitly local Docker configuration is documented in [LOCAL-DOCKER.md](LOCAL-DOCKER.md); do not expose that no-login service beyond host loopback or use its settings volume as production secret storage. Production continues to use the authenticated application, protected environment secrets, HTTPS, and the existing migration service.
 
@@ -63,7 +88,7 @@ The sync endpoint requires an authenticated session and CSRF header. Keep the ap
 
 ```sh
 docker compose ps
-docker compose logs -f app migrate db
+docker compose logs -f app migrate provision-roles db
 docker compose stop
 docker compose down
 ```
@@ -82,7 +107,8 @@ The new image runs pending migrations before the app starts. Migrations are forw
 
 ### Credential rotation
 
-- **Database password:** Changing `POSTGRES_PASSWORD` in `.env` does not change the role password in an existing PostgreSQL volume; it only initializes a new data directory. Connect using the current database credential with `docker compose exec db sh -ec 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`, then run `\password` at the `psql` prompt. Update `.env` with the same new URL-safe password, run `docker compose run --rm migrate`, and recreate the app with `docker compose up -d --force-recreate app`. Do not remove the volume to rotate credentials.
+- **PostgreSQL bootstrap administrator:** Changing `POSTGRES_PASSWORD` in `.env` does not change the role password in an existing volume. Connect using the current administrator access, run `\password <current-admin-role>` at the `psql` prompt, then update `POSTGRES_PASSWORD`. Never remove the volume to rotate credentials.
+- **Runtime or migration role:** Connect as the PostgreSQL administrator and run `\password kudu_app` or `\password kudu_migrator` at the `psql` prompt. Update only the corresponding `KUDU_APP_DB_PASSWORD` or `KUDU_MIGRATOR_DB_PASSWORD` value in the protected `.env`. Recreate the app after a runtime-role rotation. After a migration-role rotation, run `docker compose run --rm migrate` and verify the app health. The role provisioner intentionally does not change existing passwords; do not rerun it as a password-rotation mechanism.
 - **Operator password:** Generate a new scrypt hash with `pnpm --filter @kudu/backend auth:hash-password`, update `KUDU_AUTH_PASSWORD_HASH` in the protected environment, and recreate the app.
 - **Session secret:** Replace `SESSION_SECRET` with a new random value of at least 32 bytes and recreate the app. Existing sessions become invalid.
 - **REST bearer token:** Rotate the token with its provider, update the corresponding value in `.env.sources`, and recreate the app. Do not store it in the Compose file or image.
@@ -118,8 +144,12 @@ docker compose stop app
 docker compose exec -T db sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore --clean --if-exists --single-transaction --no-owner -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
   < "$BACKUP"
+docker compose run --rm \
+  -e KUDU_POSTGRES_PROVISION_MODE=existing \
+  -e KUDU_CONFIRM_EXISTING_POSTGRES_ROLE_PROVISIONING=YES \
+  provision-roles
 docker compose run --rm migrate
-docker compose up -d app
+docker compose up -d
 ```
 
 Use a dump produced by a compatible PostgreSQL major version. Verify the application health endpoints and expected records before deleting the pre-restore copy.
@@ -147,9 +177,12 @@ On the disconnected host, set `KUDU_VERSION` in `.env` to the bundle tag, config
 sha256sum -c "kudu-images-$KUDU_VERSION.tar.sha256"
 docker load -i "kudu-images-$KUDU_VERSION.tar"
 mkdir -p imports
+docker compose up -d --no-build --pull never db
+docker compose run --rm --pull never \
+  -e KUDU_POSTGRES_PROVISION_MODE=fresh provision-roles
 docker compose up -d --no-build --pull never
 ```
 
-`--no-build --pull never` prevents startup from building the app or downloading either image. The loaded image tags must exactly match `KUDU_VERSION` and `postgres:18.6-alpine` in Compose. Use a separate `.env.sources` on the offline host if REST bearer credentials are required.
+`--no-build --pull never` prevents startup from building the app or downloading either image. The loaded image tags must exactly match `KUDU_VERSION` and `postgres:18.6-alpine` in Compose. The fresh-volume provision command is only for a new or empty `kudu` schema; use the explicit existing-volume procedure for a restored or already initialized database. Use a separate `.env.sources` on the offline host if REST bearer credentials are required.
 
 Authentication now protects the application API, but this package is not a complete industrial-control security boundary. It still lacks per-user roles, SSO, automated backup retention, and monitoring. Do not expose PLC control networks or permit PLC writes through this registry. Source registration does not connect or ingest automatically.
