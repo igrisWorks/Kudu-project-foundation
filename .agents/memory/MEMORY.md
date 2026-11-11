@@ -7,3 +7,4 @@
 - [PostgreSQL test search path](postgresql-test-search-path.md) — direct test connections must match runtime schema lookup or they produce misleading missing-table failures.
 - [Disposable PostgreSQL test lifecycle](temporary-postgres-tests.md) — keep local `pg_ctl` and integration tests in one managed background shell; foreground command exit terminates the server.
 - [SQLite migration line endings](sqlite-migration-line-endings.md) — validate LF/CRLF-equivalent hashes so Windows checkouts do not look like schema drift.
+- [PostgreSQL role boundaries](postgresql-role-boundaries.md) — let a dedicated migration owner manage the application schema while runtime access stays explicitly allowlisted.

@@ -19,9 +19,9 @@ The production target is Docker Compose v2.24 or newer on Ubuntu LTS or Debian s
 5. For a **fresh PostgreSQL volume**, build and start only the database first, then explicitly provision the roles:
 
    ```sh
-   docker compose build app migrate provision-roles
+   docker compose build app migrate
    docker compose up -d db
-   docker compose run --rm -e KUDU_POSTGRES_PROVISION_MODE=fresh provision-roles
+   docker compose --profile operations run --rm -e KUDU_POSTGRES_PROVISION_MODE=fresh provision-roles
    docker compose up -d
    ```
 
@@ -40,8 +40,8 @@ Do not use `fresh` mode on a volume that already contains Kudu tables. The exist
 
    ```sh
    docker compose stop app
-   docker compose build app migrate provision-roles
-   docker compose run --rm \
+   docker compose build app migrate
+   docker compose --profile operations run --rm \
      -e KUDU_POSTGRES_PROVISION_MODE=existing \
      -e KUDU_CONFIRM_EXISTING_POSTGRES_ROLE_PROVISIONING=YES \
      provision-roles
@@ -52,6 +52,8 @@ Do not use `fresh` mode on a volume that already contains Kudu tables. The exist
 3. Verify both app and database health and inspect `provision-roles`, `migrate`, and `app` logs. If provisioning fails, preserve the volume and backup; fix the administrator or role configuration and retry only after reviewing the reported state. Do not use `docker compose down -v` as recovery.
 
 The role provisioning service is in the `operations` profile and runs only when explicitly invoked. Neither normal `docker compose up` nor a changed `POSTGRES_*` environment automatically provisions or rotates roles on an existing volume. If a role already exists with unexpected attributes, memberships, password, or unsupported schema objects, the script stops for manual DBA review.
+
+The migration runner grants the runtime role DML access only to the current application-table allowlist. When a future migration adds a table or sequence the app must use, update and test that allowlist in the same change; migrations still run as the schema-owning migration role.
 
 The container gets configuration from Compose at runtime. Docker builds reinstall the standard CA bundle and keep TLS verification enabled. If a TLS-inspection proxy requires an additional trusted CA, provide the approved PEM bundle through `KUDU_DOCKER_CA_CERT`; Compose mounts it as a BuildKit build secret only during dependency downloads. It is not a Docker build argument and is not copied into the runtime image. Keep the certificate out of `.env`, the repository, and image archives. See [Local Docker certificate handling](LOCAL-DOCKER.md#docker-build-certificates) for export, retry, and removal steps.
 
@@ -144,7 +146,7 @@ docker compose stop app
 docker compose exec -T db sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore --clean --if-exists --single-transaction --no-owner -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
   < "$BACKUP"
-docker compose run --rm \
+docker compose --profile operations run --rm \
   -e KUDU_POSTGRES_PROVISION_MODE=existing \
   -e KUDU_CONFIRM_EXISTING_POSTGRES_ROLE_PROVISIONING=YES \
   provision-roles
@@ -178,7 +180,7 @@ sha256sum -c "kudu-images-$KUDU_VERSION.tar.sha256"
 docker load -i "kudu-images-$KUDU_VERSION.tar"
 mkdir -p imports
 docker compose up -d --no-build --pull never db
-docker compose run --rm --pull never \
+docker compose --profile operations run --rm --pull never \
   -e KUDU_POSTGRES_PROVISION_MODE=fresh provision-roles
 docker compose up -d --no-build --pull never
 ```
