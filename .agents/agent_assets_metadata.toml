@@ -1,0 +1,58 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "ATzrruXVOycceS6WiShDh"
+uri = "file://.local/audit-screenshots/01-data-sources.png"
+type = "image"
+title = "Data source registry"
+description = "KuduNS browser screenshot with two synthetic, separately named REST sources."
+logical_id = "d4596a3f-4c32-450a-92c9-4f30394d155f"
+content_hash = "sha256:c7791fd656565b0d0ed7240468fb4272bba2773123640ded4e4a4ac32c7a9e6f"
+size = 74615
+mtime_ms = 1796202954034
+storage_uri = "gcs://replit-rams-assets-kira/rams/assets/repl:3ebf2552-9d43-4c75-b308-e56c22dda10b/d4596a3f-4c32-450a-92c9-4f30394d155f/659d6548-d28b-4353-9d36-932531ee0e46"
+storage_version_token = "1796203049408293"
+content_type = "image/png"
+
+[[outputs]]
+id = "2bjtAQwthU9QDN5FCIHyc"
+uri = "file://.local/audit-screenshots/02-combined-data-explorer.png"
+type = "image"
+title = "Combined source-record explorer"
+description = "KuduNS browser screenshot showing raw records from both synthetic sources with source identity retained."
+logical_id = "851417b0-1e38-47a8-81dc-70e7b0cc9c32"
+content_hash = "sha256:749e16ab56efe75239772dd11b2e4284fb94a1102bdf450873adf818862fffda"
+size = 186327
+mtime_ms = 1796202955070
+storage_uri = "gcs://replit-rams-assets-kira/rams/assets/repl:3ebf2552-9d43-4c75-b308-e56c22dda10b/851417b0-1e38-47a8-81dc-70e7b0cc9c32/517f4bba-8d9f-4a97-b20f-3207a2fc5a88"
+storage_version_token = "1796203050092387"
+content_type = "image/png"
+
+[[outputs]]
+id = "X4fpsChsyG65RqPtvlA8y"
+uri = "file://.local/audit-screenshots/03-machine-namespace.png"
+type = "image"
+title = "Machine namespace and linked event"
+description = "KuduNS browser screenshot of a synthetic Machine 01 asset and its explicitly linked event."
+logical_id = "75b7a9bc-8654-447b-aa8f-cf4a9d7e8efb"
+content_hash = "sha256:83b21dae512dd016878f0154d6a6fe6e16ce25da7f90ad4153dca33eb2dbf8de"
+size = 101535
+mtime_ms = 1796202955750
+storage_uri = "gcs://replit-rams-assets-kira/rams/assets/repl:3ebf2552-9d43-4c75-b308-e56c22dda10b/75b7a9bc-8654-447b-aa8f-cf4a9d7e8efb/f357d825-ab6f-4ae3-8e63-e2cc64771d29"
+storage_version_token = "1796203050823380"
+content_type = "image/png"
+
+[[outputs]]
+id = "LnJMAKJHbV3A3vcqiKG3q"
+uri = "file://.local/audit-screenshots/04-raw-visualisations.png"
+type = "image"
+title = "Raw-record visualisation"
+description = "KuduNS browser screenshot showing a raw-only source record in the Visualisations page without event normalization."
+logical_id = "851e1676-ffa8-4eb9-8db8-70369a601beb"
+content_hash = "sha256:a4b51a8cc518ed6bc411155e4e5c82516e5f31dabff46e8e8a5d259be6807129"
+size = 124302
+mtime_ms = 1796202956382
+storage_uri = "gcs://replit-rams-assets-kira/rams/assets/repl:3ebf2552-9d43-4c75-b308-e56c22dda10b/851e1676-ffa8-4eb9-8db8-70369a601beb/daa53706-bf84-4d70-a47a-b1c4aa83922e"
+storage_version_token = "1796203051800270"
+content_type = "image/png"
