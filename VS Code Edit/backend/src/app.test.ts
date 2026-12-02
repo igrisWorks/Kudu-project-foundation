@@ -84,6 +84,48 @@ test("Local database status reports actionable failure text without leaking inte
   assert.equal(JSON.stringify(response.json()).includes("private /home/operator"), false);
 });
 
+test("Local SQLite backups can be downloaded after path and integrity validation", async context => {
+  const directory = await mkdtemp(join(tmpdir(), "kuduns-local-backup-download-"));
+  const localDatabase = await LocalDatabaseManager.create(directory);
+  const app = await createApp({
+    db: localDatabase.db,
+    localMode: true,
+    localDocker: true,
+    localDatabase,
+    logLevel: "silent",
+  });
+  context.after(async () => {
+    await app.close();
+    await localDatabase.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const created = await app.inject({
+    method: "POST",
+    url: "/api/v1/local/database/backups",
+    headers: { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000" },
+  });
+  assert.equal(created.statusCode, 201);
+  const { backup } = created.json();
+
+  const downloaded = await app.inject({
+    method: "GET",
+    url: `/api/v1/local/database/backups/${encodeURIComponent(backup.fileName)}/download`,
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(downloaded.statusCode, 200);
+  assert.match(downloaded.headers["content-disposition"] ?? "", new RegExp(backup.fileName));
+  assert.equal(downloaded.headers["cache-control"], "no-store");
+  assert.ok(Buffer.from(downloaded.body, "binary").subarray(0, 16).equals(Buffer.from("SQLite format 3\0")));
+
+  const invalid = await app.inject({
+    method: "GET",
+    url: "/api/v1/local/database/backups/%2E%2E%2Foutside.db/download",
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(invalid.statusCode, 400);
+});
+
 test("local edition session is authenticated without operator credentials and writes require local origin", async context => {
   const db = unusedDatabase();
   const directory = await mkdtemp(join(tmpdir(), "kuduns-local-origin-"));

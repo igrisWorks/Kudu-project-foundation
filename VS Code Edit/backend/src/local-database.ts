@@ -159,6 +159,17 @@ export class LocalDatabaseManager {
     return backups.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
+  async getBackupForDownload(fileName: string): Promise<{ fileName: string; filePath: string }> {
+    const filePath = await this.resolveBackupPath(fileName);
+    const backup = new BetterSqlite3(filePath, { readonly: true, fileMustExist: true });
+    try {
+      verifySqliteIntegrity(backup);
+    } finally {
+      backup.close();
+    }
+    return { fileName, filePath };
+  }
+
   async createBackup(): Promise<LocalDatabaseBackup> {
     await mkdir(this.handle.backupsDirectory, { recursive: true, mode: 0o700 });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -186,11 +197,7 @@ export class LocalDatabaseManager {
         if (Date.now() > deadline) throw new Error("Active imports or writes did not finish. Wait for them to complete before restoring.");
         await new Promise(resolve => setTimeout(resolve, 25));
       }
-    if (basename(fileName) !== fileName || !backupNamePattern.test(fileName)) {
-      throw new Error("Choose a backup created by KuduNS.");
-    }
-    const selectedPath = join(this.handle.backupsDirectory, fileName);
-    if (!(await lstat(selectedPath)).isFile()) throw new Error("Choose a regular KuduNS backup file.");
+    const selectedPath = await this.resolveBackupPath(fileName);
     const selected = new BetterSqlite3(selectedPath, { readonly: true, fileMustExist: true });
     try {
       verifySqliteIntegrity(selected);
@@ -258,5 +265,14 @@ export class LocalDatabaseManager {
     } finally {
       this.handle.raw.exec("DETACH DATABASE restore_source");
     }
+  }
+
+  private async resolveBackupPath(fileName: string): Promise<string> {
+    if (basename(fileName) !== fileName || !backupNamePattern.test(fileName)) {
+      throw new Error("Choose a backup created by KuduNS.");
+    }
+    const filePath = join(this.handle.backupsDirectory, fileName);
+    if (!(await lstat(filePath)).isFile()) throw new Error("Choose a regular KuduNS backup file.");
+    return filePath;
   }
 }

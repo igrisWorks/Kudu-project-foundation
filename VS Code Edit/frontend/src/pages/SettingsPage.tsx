@@ -3,6 +3,7 @@ import {
   createLocalDatabaseBackup,
   getLocalDatabase,
   listLocalDatabaseBackups,
+  localDatabaseBackupDownloadUrl,
   restoreLocalDatabaseBackup,
   type LocalDatabaseBackup,
   type LocalDatabaseResponse,
@@ -131,6 +132,9 @@ export default function SettingsPage({ dockerMode = false }: { dockerMode?: bool
           </option>)}
         </select>
       </div>
+      {selected && <a className="button button-secondary" href={localDatabaseBackupDownloadUrl(selected)}>
+        Download selected backup
+      </a>}
       <label className="check-row settings-confirm">
         <input type="checkbox" checked={confirmed} disabled={busy || !selected} onChange={event => setConfirmed(event.target.checked)} />
         <span>I understand this replaces current local data. KuduNS will first create a recoverable safety backup.</span>

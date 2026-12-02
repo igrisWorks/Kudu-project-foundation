@@ -1,0 +1,58 @@
+name: KuduNS Local CI
+
+on:
+  push:
+    branches: [dev1]
+  pull_request:
+    branches: [dev1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kuduns-local-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run unit and integration tests
+        run: pnpm test
+
+      - name: Build production application
+        run: pnpm build
+
+      - name: Validate Local Compose configuration
+        run: docker compose -f docker-compose.local.yml config --quiet
+        env:
+          KUDU_LOCAL_WEB_PORT: "3000"
+          KUDU_VERSION: ci-${{ github.sha }}
+          KUDU_DOCKER_CA_CERT: ""
+
+      - name: Build Local Docker image
+        run: docker build --build-arg KUDU_VERSION=ci-${{ github.sha }} --tag kuduns-local:ci-${{ github.sha }} .
+
+      - name: Smoke-test isolated Local Compose deployment
+        run: pnpm test:docker-local-compose

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { createReadStream } from "node:fs";
 import type { LocalDatabaseManager } from "./local-database.js";
 
 function failure(
@@ -23,6 +24,24 @@ export function registerLocalDatabaseRoutes(app: FastifyInstance, manager: Local
     }
   });
   app.get("/api/v1/local/database/backups", async () => ({ items: await manager.listBackups() }));
+
+  app.get<{ Params: { backupName: string } }>(
+    "/api/v1/local/database/backups/:backupName/download",
+    async (request, reply) => {
+      try {
+        const backup = await manager.getBackupForDownload(request.params.backupName);
+        reply
+          .header("Content-Type", "application/octet-stream")
+          .header("Content-Disposition", `attachment; filename="${backup.fileName}"`)
+          .header("Cache-Control", "no-store")
+          .header("X-Content-Type-Options", "nosniff");
+        return reply.send(createReadStream(backup.filePath));
+      } catch (error) {
+        app.log.warn({ err: error }, "Local backup export failed");
+        return failure(reply, 400, "The selected KuduNS backup could not be verified for download.");
+      }
+    },
+  );
 
   app.post("/api/v1/local/database/backups", async (_request, reply) => {
     try {

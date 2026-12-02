@@ -3,7 +3,7 @@
 - [Private-network REST access](private-network-rest.md) — private factory/corporate APIs require explicit host trust without weakening SSRF, origin, or auth protections.
 - [Desktop dependency isolation](desktop-build-isolation.md) — keep Electron tools outside the root workspace so server Docker installs stay unchanged.
 - [AppImage sandbox defaults](desktop-appimage-sandbox.md) — inspect launch arguments and fail closed if the Chromium sandbox cannot be used.
-- [Edition storage boundary](edition-storage-boundary.md) — Local is embedded SQLite; Server/Enterprise retain PostgreSQL and authentication; legacy data moves only by explicit import.
+- [Edition storage boundary](edition-storage-boundary.md) — near-term work prioritizes Docker Local with SQLite; preserve Server/Enterprise PostgreSQL without expanding it unless asked.
 - [PostgreSQL test search path](postgresql-test-search-path.md) — direct test connections must match runtime schema lookup or they produce misleading missing-table failures.
 - [Disposable PostgreSQL test lifecycle](temporary-postgres-tests.md) — keep local `pg_ctl` and integration tests in one managed background shell; foreground command exit terminates the server.
 - [SQLite migration line endings](sqlite-migration-line-endings.md) — validate LF/CRLF-equivalent hashes so Windows checkouts do not look like schema drift.

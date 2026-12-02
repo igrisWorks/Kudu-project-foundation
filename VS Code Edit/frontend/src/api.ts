@@ -155,6 +155,10 @@ export function listLocalDatabaseBackups(): Promise<{ items: LocalDatabaseBackup
   return request("/api/v1/local/database/backups");
 }
 
+export function localDatabaseBackupDownloadUrl(fileName: string): string {
+  return `/api/v1/local/database/backups/${encodeURIComponent(fileName)}/download`;
+}
+
 export function createLocalDatabaseBackup(): Promise<{ backup: LocalDatabaseBackup }> {
   return request("/api/v1/local/database/backups", { method: "POST" });
 }
