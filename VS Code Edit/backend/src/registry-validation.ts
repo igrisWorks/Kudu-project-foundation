@@ -91,6 +91,16 @@ function parseKey(
   return value;
 }
 
+function parseApplicationId(value: unknown, field: string, required: boolean, errors: Errors): string | null | undefined {
+  if (value === undefined && !required) return undefined;
+  if (value === null && !required) return null;
+  if (typeof value !== "string" || !uuidPattern.test(value)) {
+    errors[field] = "Choose a valid application.";
+    return undefined;
+  }
+  return value;
+}
+
 function parseAssetType(
   value: unknown,
   field: string,
@@ -271,11 +281,12 @@ function optionalInteger(
 
 function parseEndpointPath(value: unknown, errors: Errors): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || value.trim().length === 0) {
+  if (typeof value !== "string") {
     errors["configuration.endpointPath"] = "A relative endpoint path is required.";
     return undefined;
   }
   const normalized = value.trim();
+  if (!normalized) return "";
   let decoded: string;
   try {
     decoded = decodeURIComponent(normalized);
@@ -615,13 +626,14 @@ export function validateDataSourceCreate(value: unknown): DataSourceCreateInput 
   const errors: Errors = {};
   unknownFields(
     input,
-    ["sourceKey", "displayName", "sourceType", "description", "configuration", "enabled"],
+    ["sourceKey", "displayName", "sourceType", "description", "configuration", "applicationId", "enabled"],
     errors,
   );
   const sourceKey = parseKey(input, "sourceKey", true, errors) ?? "";
   const displayName = requiredText(input, "displayName", 160, errors);
   const sourceType = parseSourceType(input.sourceType, "sourceType", true, errors) ?? "manual";
   const description = optionalText(input, "description", 2000, errors);
+  const applicationId = parseApplicationId(input.applicationId, "applicationId", false, errors);
   const configuration = parseConfiguration(input.configuration, sourceType, errors);
   if (Object.hasOwn(input, "enabled") && typeof input.enabled !== "boolean") {
     errors.enabled = "Must be true or false.";
@@ -633,6 +645,7 @@ export function validateDataSourceCreate(value: unknown): DataSourceCreateInput 
     sourceType,
     ...(description !== undefined ? { description } : {}),
     configuration,
+    ...(applicationId !== undefined ? { applicationId } : {}),
     ...(typeof input.enabled === "boolean" ? { enabled: input.enabled } : {}),
   };
 }
@@ -642,7 +655,7 @@ export function validateDataSourceUpdate(value: unknown): DataSourceUpdateInput 
   const errors: Errors = {};
   unknownFields(
     input,
-    ["sourceKey", "displayName", "sourceType", "description", "configuration", "enabled"],
+    ["sourceKey", "displayName", "sourceType", "description", "configuration", "applicationId", "enabled"],
     errors,
   );
   const result: DataSourceUpdateInput = {};
@@ -652,6 +665,7 @@ export function validateDataSourceUpdate(value: unknown): DataSourceUpdateInput 
     : undefined;
   const sourceType = parseSourceType(input.sourceType, "sourceType", false, errors);
   const description = optionalText(input, "description", 2000, errors);
+  const applicationId = parseApplicationId(input.applicationId, "applicationId", false, errors);
   if (Object.hasOwn(input, "configuration")) {
     const configurationValue = input.configuration;
     const configKind =
@@ -676,6 +690,7 @@ export function validateDataSourceUpdate(value: unknown): DataSourceUpdateInput 
   if (displayName !== undefined) result.displayName = displayName;
   if (sourceType !== undefined) result.sourceType = sourceType;
   if (description !== undefined) result.description = description;
+  if (applicationId !== undefined) result.applicationId = applicationId;
   if (typeof input.enabled === "boolean") result.enabled = input.enabled;
   if (Object.keys(result).length === 0) errors.body = "Provide at least one field to update.";
   throwIfInvalid(errors);

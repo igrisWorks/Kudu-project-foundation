@@ -14,12 +14,32 @@ test("Local SQLite initializes, preserves typed values, backs up, restores and s
   let manager = await LocalDatabaseManager.create(directory);
   try {
     const sourceId = randomUUID();
+    const machineId = randomUUID();
+    const applicationId = randomUUID();
+    await manager.db.insertInto("assets").values({
+      id: machineId,
+      asset_key: "backup-machine",
+      name: "Backup machine",
+      asset_type: "machine",
+      description: null,
+      parent_asset_id: null,
+      external_identifiers: "[]",
+      archived_at: null,
+    }).execute();
+    await manager.db.insertInto("applications").values({
+      id: applicationId,
+      machine_asset_id: machineId,
+      application_key: "backup-app",
+      name: "Backup application",
+      description: "keep relationship",
+    }).execute();
     await manager.db.insertInto("data_sources").values({
       id: sourceId,
       source_key: "local-source",
       display_name: "Local source",
       source_type: "manual",
       description: null,
+      application_id: applicationId,
       configuration: JSON.stringify({ kind: "manual" }),
       enabled: true,
       last_successful_sync_at: null,
@@ -30,12 +50,18 @@ test("Local SQLite initializes, preserves typed values, backs up, restores and s
     assert.deepEqual(source.configuration, { kind: "manual" });
     assert.ok(source.created_at instanceof Date);
     assert.equal((await manager.status()).integrity, "ok");
-    assert.equal((await manager.status()).schemaVersion, "0003");
+    assert.equal((await manager.status()).schemaVersion, "0004");
     const backup = await manager.createBackup();
     await manager.db.updateTable("data_sources").set({ display_name: "Changed", enabled: false }).execute();
     assert.equal((await manager.db.selectFrom("data_sources").select("enabled").executeTakeFirstOrThrow()).enabled, false);
     await manager.restoreBackup(backup.fileName);
     assert.equal((await manager.db.selectFrom("data_sources").select("display_name").executeTakeFirstOrThrow()).display_name, "Local source");
+    const restoredSource = await manager.db.selectFrom("data_sources").select("application_id").executeTakeFirstOrThrow();
+    assert.equal(restoredSource.application_id, applicationId);
+    const restoredApplication = await manager.db.selectFrom("applications").selectAll().executeTakeFirstOrThrow();
+    assert.equal(restoredApplication.id, applicationId);
+    assert.equal(restoredApplication.machine_asset_id, machineId);
+    assert.equal(restoredApplication.description, "keep relationship");
     await manager.close();
     manager = await LocalDatabaseManager.create(directory);
     assert.equal((await manager.db.selectFrom("data_sources").select("id").executeTakeFirstOrThrow()).id, sourceId);
@@ -88,9 +114,13 @@ test("the raw-record migration adds sync history without replacing legacy tables
         '{"cursor":"preserve-me"}', 2, 4, 4, "2026-11-05T10:00:00.000Z");
 
     const applied = await runSqliteMigrations(raw, currentMigrations);
-    assert.deepEqual(applied, ["0003_raw_source_records.sql"]);
+    assert.deepEqual(applied, ["0003_raw_source_records.sql", "0004_machine_applications.sql"]);
     const migrationSql = await readFile(join(currentMigrations, "0003_raw_source_records.sql"), "utf8");
     assert.doesNotMatch(migrationSql, /\b(?:DROP\s+TABLE|ALTER\s+TABLE)\b/i);
+    const relationshipMigration = await readFile(join(currentMigrations, "0004_machine_applications.sql"), "utf8");
+    assert.match(relationshipMigration, /CREATE TABLE applications/i);
+    assert.match(relationshipMigration, /ALTER TABLE data_sources\s+ADD COLUMN application_id/i);
+    assert.doesNotMatch(relationshipMigration, /\b(?:DROP|TRUNCATE|RENAME)\b/i);
     const oldRun = raw.prepare(
       "SELECT mapping_version, checkpoint, pages_completed, imported FROM data_source_sync_runs WHERE id = ?",
     ).get("run-before-upgrade") as { mapping_version: number; checkpoint: string; pages_completed: number; imported: number };
@@ -117,6 +147,18 @@ test("the raw-record migration adds sync history without replacing legacy tables
       (raw.prepare("SELECT mapping_version FROM source_sync_runs WHERE id = ?")
         .get("unmapped-run-after-upgrade") as { mapping_version: number | null }).mapping_version,
       null,
+    );
+    raw.prepare("INSERT INTO assets (id, asset_key, name, asset_type) VALUES (?, ?, ?, ?)")
+      .run("machine-before-apps", "machine-before-apps", "Machine before apps", "machine");
+    raw.prepare(`INSERT INTO applications (id, machine_asset_id, application_key, name, description)
+      VALUES (?, ?, ?, ?, ?)`)
+      .run("application-after-upgrade", "machine-before-apps", "legacy-app", "Legacy app", "forward migration");
+    raw.prepare("UPDATE data_sources SET application_id = ? WHERE id = ?")
+      .run("application-after-upgrade", "source-before-upgrade");
+    assert.equal(
+      (raw.prepare("SELECT application_id FROM data_sources WHERE id = ?")
+        .get("source-before-upgrade") as { application_id: string }).application_id,
+      "application-after-upgrade",
     );
     raw.prepare("SELECT * FROM source_records").all();
     assert.equal((raw.pragma("integrity_check") as { integrity_check: string }[])[0]?.integrity_check, "ok");

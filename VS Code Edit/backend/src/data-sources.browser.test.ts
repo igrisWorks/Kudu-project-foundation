@@ -3,7 +3,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { AddressInfo } from "node:net";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,7 +73,7 @@ test(
     const data = Array.from({ length: 8 }, (_, index) => ({
       sourceRecordId: `browser-${index + 1}`,
       eventType: "machine_fault",
-      occurredAt: `2026-11-03T12:00:${String(index).padStart(2, "0")}Z`,
+      occurredAt: `2026-11-03T13:00:${String(index).padStart(2, "0")}`,
       reading: index + 1,
       status: "running",
       measurements: [{ metricName: "bearing_temperature", measurementValue: index + 1, measurementUnit: "degC" }],
@@ -233,25 +233,43 @@ test(
     };
 
     await waitFor("Data Sources list", "Boolean(document.querySelector('[data-testid=\"button-create-data-source\"]'))");
+    await click('[data-testid="nav-namespace"]');
+    await waitFor("Unified Namespace", "Boolean(document.querySelector('[data-testid=\"button-create-machine\"]'))");
+    await click('[data-testid="button-create-machine"]');
+    await setValue('[data-testid="input-machine-key"]', "browser-press-2");
+    await setValue('[data-testid="input-machine-name"]', "Browser Press 2");
+    await click('[data-testid="button-submit-machine"]');
+    await waitFor("created machine dashboard link", "Boolean(document.querySelector('[data-testid^=\"link-machine-dashboard-\"]'))");
+    const machineId = await evaluate(`document.querySelector('[data-testid^="link-machine-dashboard-"]')?.getAttribute('href')?.split('/').filter(Boolean).at(-2) ?? ''`);
+    assert.ok(machineId);
+    await click('[data-testid="button-create-application"]');
+    await setValue('[data-testid="input-application-key"]', "press-control");
+    await setValue('[data-testid="input-application-name"]', "Press Control");
+    await setValue('[data-testid="input-application-description"]', "Browser fixture application");
+    await click('[data-testid="button-submit-application"]');
+    await waitFor("created application lineage", "Boolean(document.querySelector('[data-testid^=\"application-lineage-\"]'))");
+    const applicationId = await evaluate(`document.querySelector('[data-testid^="application-lineage-"]')?.getAttribute('data-testid')?.replace('application-lineage-', '') ?? ''`);
+    assert.ok(applicationId);
+    await evaluate("window.location.href = '/data-sources'; true");
+    await waitFor("Data Sources list after namespace setup", "Boolean(document.querySelector('[data-testid=\"button-create-data-source\"]'))");
     await click('[data-testid="button-create-data-source"]');
     await waitFor("source registration form", "Boolean(document.querySelector('[data-testid=\"input-source-key\"]'))");
     await setValue('[data-testid="input-source-key"]', "browser-m2-fixture");
     await setValue('[data-testid="input-source-display-name"]', "Browser Milestone 2 Fixture");
     await setValue('[data-testid="select-data-source-type"]', "rest_api");
-    await setValue('[data-testid="input-rest-base-url"]', `http://127.0.0.1:${fixturePort}`);
-    await setValue('[data-testid="input-rest-endpoint-path"]', "fixture/events");
+    await setValue('[data-testid="input-rest-full-url"]', `http://127.0.0.1:${fixturePort}/fixture/events?fixture=browser`);
     await setValue('[data-testid="input-rest-query-parameters"]', JSON.stringify({ fixture: "browser" }));
+    await waitFor("machine application assignment option", `Boolean([...document.querySelector('[data-testid="select-source-application"]')?.options ?? []].find(option => option.value === ${JSON.stringify(applicationId)}))`);
+    await setValue('[data-testid="select-source-application"]', applicationId);
+    await setValue('[data-testid="input-source-timezone"]', "Europe/Berlin");
     await setValue("#rest-pagination-mode", "offset");
     await setValue("#rest-page-size", "2");
     await setValue("#rest-request-interval", "0");
     const sourceEnabled = await evaluate("Boolean(document.querySelector('[data-testid=\"checkbox-source-enabled\"]')?.checked)");
     if (!sourceEnabled) await click('[data-testid="checkbox-source-enabled"]');
-    await click('[data-testid="button-submit-data-source"]');
-    await waitFor("saved source next step", "Boolean(document.querySelector('[data-testid=\"button-discover-data\"]'))");
-    await click('[data-testid="button-discover-data"]');
-    await waitFor("saved source discovery screen", "Boolean(document.querySelector('[data-testid=\"section-discover-data\"]'))");
     await click('[data-testid="button-discover-source"]');
-    await waitFor("discovery fields", "Boolean(document.querySelector('[data-testid=\"select-discovery-map-eventType\"]'))");
+    await waitFor("connection test and discovery fields", "Boolean(document.querySelector('[data-testid=\"select-discovery-map-eventType\"]'))");
+    assert.ok(await evaluate("Boolean(document.querySelector('[data-testid=\"status-rest-discovery-success\"]'))"));
     await waitFor("nested structure preview", "Boolean(document.querySelector('[data-testid=\"panel-discovery-structures\"]'))");
     const initialSuggestions = await evaluate(`JSON.stringify({
       eventType: document.querySelector('[data-testid="select-discovery-map-eventType"]')?.value,
@@ -298,9 +316,45 @@ test(
     assert.equal(records.length, 8);
     const savedQueryConfiguration = await manager.db.selectFrom("data_sources")
       .select("configuration").where("source_key", "=", "browser-m2-fixture").executeTakeFirstOrThrow();
+    const restSourceId = await evaluate("window.location.pathname.split('/').filter(Boolean).at(-1) ?? ''");
+    assert.ok(restSourceId);
     assert.equal(savedQueryConfiguration.configuration.kind, "rest_api");
     if (savedQueryConfiguration.configuration.kind !== "rest_api") assert.fail("the browser fixture should remain a REST source");
     assert.deepEqual(savedQueryConfiguration.configuration.queryParameters, { fixture: "browser" });
+    assert.equal(
+      (await manager.db.selectFrom("data_sources").select("application_id").where("id", "=", restSourceId).executeTakeFirstOrThrow()).application_id,
+      applicationId,
+      "the source is linked only to the application explicitly selected in the form",
+    );
+
+    await evaluate("window.location.href = " + JSON.stringify(`/machines/${machineId}/dashboard`) + "; true");
+    await waitFor("machine dashboard", "Boolean(document.querySelector('[data-testid=\"text-dashboard-machine-name\"]'))");
+    await setValue('[data-testid="select-dashboard-application"]', applicationId);
+    await waitFor("application source filter", `Boolean([...document.querySelector('[data-testid="select-dashboard-source"]')?.options ?? []].find(option => option.value === ${JSON.stringify(restSourceId)}))`);
+    await setValue('[data-testid="select-dashboard-source"]', restSourceId);
+    await waitFor("raw records in application dashboard", "document.querySelector('[data-testid^=\"row-dashboard-record-\"]') ? true : false");
+    const firstDashboardRecord = await evaluate(`document.querySelector('[data-testid^="row-dashboard-record-"]')?.getAttribute('data-testid')?.replace('row-dashboard-record-', '') ?? ''`);
+    assert.ok(firstDashboardRecord);
+    await click(`[data-testid="button-expand-record-${firstDashboardRecord}"]`);
+    const dashboardPayload = await evaluate(`document.querySelector('[data-testid="payload-dashboard-record-${firstDashboardRecord}"]')?.innerText ?? ''`);
+    assert.match(dashboardPayload, /measurements/);
+    await waitFor("source timestamp field choices", `document.querySelector('[data-testid="select-chart-timestamp"]')?.options.length > 1`);
+    const timestampOption = await evaluate(`(() => [...(document.querySelector('[data-testid="select-chart-timestamp"]')?.options ?? [])].find(option => option.textContent?.includes('occurredAt'))?.value ?? '')()`);
+    assert.ok(timestampOption, "the original timestamp is discovered from the payload");
+    await setValue('[data-testid="select-chart-timestamp"]', timestampOption);
+    assert.equal(await evaluate(`Boolean([...(document.querySelector('[data-testid="select-chart-timestamp"]')?.options ?? [])].some(option => option.textContent?.includes('Ingestion timestamp')))`), false);
+    await setValue('[data-testid="input-dashboard-record-from"]', "2026-11-03T00:00");
+    await setValue('[data-testid="input-dashboard-record-to"]', "2026-11-04T00:00");
+    await waitFor("raw source timestamp chart", "Boolean(document.querySelector('[data-testid=\"chart-record-trend\"]'))");
+    const rawPager = await evaluate("document.querySelector('.md-results .md-pager')?.innerText ?? ''");
+    assert.match(rawPager, /8 results/, "the raw time filter uses the historical payload timestamp, not the current ingestion time");
+    await setValue('[data-testid="select-chart-kind"]', "frequency");
+    await waitFor("categorical or state distribution", "Boolean(document.querySelector('[data-testid=\"chart-category-frequency\"]'))");
+    const screenshotResult = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+    assert.ok(screenshotResult.data, "the machine dashboard screenshot should be captured");
+    const dashboardScreenshot = join(temporaryDirectory, "machine-dashboard.png");
+    await writeFile(dashboardScreenshot, Buffer.from(screenshotResult.data, "base64"));
+    assert.ok((await stat(dashboardScreenshot)).size > 10_000, "the screenshot should contain the rendered dashboard");
 
     await evaluate("window.location.href = '/data-sources/new'; true");
     await waitFor("new data source form", "Boolean(document.querySelector('[data-testid=\"input-source-key\"]'))");
@@ -419,8 +473,7 @@ test(
     await waitFor("new private REST source form", "Boolean(document.querySelector('[data-testid=\"input-source-key\"]'))");
     await setValue('[data-testid="input-source-key"]', "browser-private-host");
     await setValue('[data-testid="input-source-display-name"]', "Browser Private Host");
-    await setValue('[data-testid="input-rest-base-url"]', "http://10.11.36.65/api");
-    await setValue('[data-testid="input-rest-endpoint-path"]', "events");
+    await setValue('[data-testid="input-rest-full-url"]', "http://10.11.36.65/api/events");
     await click('[data-testid="checkbox-trust-private-rest-host"]');
     assert.equal(await evaluate("Boolean(document.querySelector('[data-testid=\"checkbox-trust-private-rest-host\"]')?.checked)"), true);
     await click('[data-testid="button-submit-data-source"]');
@@ -470,6 +523,7 @@ test(
       /measurements|readings/i,
     );
     assert.ok(await evaluate(`Boolean(document.querySelector('[data-testid="source-record-visualization"]'))`));
+    await waitFor("raw source record display control", `Boolean(document.querySelector('[data-testid="button-record-raw"]'))`);
     await click('[data-testid="button-record-raw"]');
     assert.ok(await evaluate(`Boolean(document.querySelector('[data-testid="json-source-record"]'))`));
     await waitFor("tree view action restored", `Boolean(document.querySelector('[data-testid="button-record-tree"]'))`);

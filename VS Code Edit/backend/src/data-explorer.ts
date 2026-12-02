@@ -36,6 +36,10 @@ interface ExplorerRow {
   source_id: string;
   source_key: string;
   source_display_name: string;
+  application_id: string | null;
+  application_name: string | null;
+  machine_id: string | null;
+  machine_name: string | null;
   asset_id: string | null;
   asset_key: string | null;
   asset_name: string | null;
@@ -51,6 +55,8 @@ interface ExplorerRow {
 
 interface ExplorerFilters {
   sourceId?: string;
+  machineId?: string;
+  applicationId?: string;
   search?: string;
   eventType?: string;
   from?: string;
@@ -84,7 +90,7 @@ function isoTimestamp(value: Date | string): string {
 function parseExplorerFilters(query: unknown): ExplorerFilters {
   const input = isObject(query) ? query : {};
   const allowed = new Set([
-    "sourceId", "search", "eventType", "from", "to", "page", "pageSize", "sortBy", "sortDirection",
+    "sourceId", "machineId", "applicationId", "search", "eventType", "from", "to", "page", "pageSize", "sortBy", "sortDirection",
   ]);
   const unknown = Object.keys(input).find(key => !allowed.has(key));
   if (unknown) throw new ApiFailure(400, "INVALID_QUERY", `Unsupported explorer filter: ${unknown}.`);
@@ -96,6 +102,14 @@ function parseExplorerFilters(query: unknown): ExplorerFilters {
     ...(input.page !== undefined ? { page: input.page } : {}),
     ...(input.pageSize !== undefined ? { pageSize: input.pageSize } : {}),
   });
+  const machineId = input.machineId;
+  if (machineId !== undefined && (typeof machineId !== "string" || !UUID_PATTERN.test(machineId))) {
+    throw new ApiFailure(400, "INVALID_QUERY", "Machine filter must be a valid machine identifier.");
+  }
+  const applicationId = input.applicationId;
+  if (applicationId !== undefined && (typeof applicationId !== "string" || !UUID_PATTERN.test(applicationId))) {
+    throw new ApiFailure(400, "INVALID_QUERY", "Application filter must be a valid application identifier.");
+  }
   const search = input.search;
   if (search !== undefined && (typeof search !== "string" || search.trim().length > 200)) {
     throw new ApiFailure(400, "INVALID_QUERY", "Search text must be at most 200 characters.");
@@ -110,6 +124,8 @@ function parseExplorerFilters(query: unknown): ExplorerFilters {
   }
   return {
     sourceId: standardFilters.sourceId,
+    ...(typeof machineId === "string" ? { machineId } : {}),
+    ...(typeof applicationId === "string" ? { applicationId } : {}),
     search: typeof search === "string" ? search.trim() : undefined,
     eventType: standardFilters.eventType,
     from: standardFilters.from,
@@ -124,6 +140,8 @@ function parseExplorerFilters(query: unknown): ExplorerFilters {
 function buildWhere(db: Kysely<Database>, filters: ExplorerFilters) {
   const clauses = [];
   if (filters.sourceId) clauses.push(sql<boolean>`e.source_id = ${filters.sourceId}`);
+  if (filters.applicationId) clauses.push(sql<boolean>`s.application_id = ${filters.applicationId}`);
+  if (filters.machineId) clauses.push(sql<boolean>`ap.machine_asset_id = ${filters.machineId}`);
   if (filters.eventType) clauses.push(sql<boolean>`e.event_type = ${filters.eventType}`);
   if (filters.from) {
     clauses.push(isSqliteDatabase(db)
@@ -148,6 +166,8 @@ function buildWhere(db: Kysely<Database>, filters: ExplorerFilters) {
       lower(cast(e.provenance as text)) LIKE lower(${term}) OR
       lower(coalesce(a.asset_key, '')) LIKE lower(${term}) OR
       lower(coalesce(a.name, '')) LIKE lower(${term})
+      OR lower(coalesce(ap.name, '')) LIKE lower(${term})
+      OR lower(coalesce(machine.name, '')) LIKE lower(${term})
     )`);
   }
   return clauses.length ? sql<boolean>`${sql.join(clauses, sql` and `)}` : sql<boolean>`true`;
@@ -156,7 +176,15 @@ function buildWhere(db: Kysely<Database>, filters: ExplorerFilters) {
 function eventFromRow(row: ExplorerRow): EventDetail {
   return {
     id: row.id,
-    source: { id: row.source_id, sourceKey: row.source_key, displayName: row.source_display_name },
+    source: {
+      id: row.source_id,
+      sourceKey: row.source_key,
+      displayName: row.source_display_name,
+      applicationId: row.application_id,
+      applicationName: row.application_name,
+      machineId: row.machine_id,
+      machineName: row.machine_name,
+    },
     asset: row.asset_id
       ? { id: row.asset_id, assetKey: row.asset_key ?? "", name: row.asset_name ?? "" }
       : null,
@@ -184,12 +212,18 @@ async function readExplorerPage(
   const [rows, count] = await Promise.all([
     db.selectFrom("events as e")
       .innerJoin("data_sources as s", "s.id", "e.source_id")
+      .leftJoin("applications as ap", "ap.id", "s.application_id")
+      .leftJoin("assets as machine", "machine.id", "ap.machine_asset_id")
       .leftJoin("assets as a", "a.id", "e.asset_id")
       .select([
         "e.id as id",
         "e.source_id as source_id",
         "s.source_key as source_key",
         "s.display_name as source_display_name",
+        "ap.id as application_id",
+        "ap.name as application_name",
+        "machine.id as machine_id",
+        "machine.name as machine_name",
         "e.asset_id as asset_id",
         "a.asset_key as asset_key",
         "a.name as asset_name",
@@ -212,6 +246,8 @@ async function readExplorerPage(
       .execute(),
     db.selectFrom("events as e")
       .innerJoin("data_sources as s", "s.id", "e.source_id")
+      .leftJoin("applications as ap", "ap.id", "s.application_id")
+      .leftJoin("assets as machine", "machine.id", "ap.machine_asset_id")
       .leftJoin("assets as a", "a.id", "e.asset_id")
       .select(eb => eb.fn.countAll<number>().as("total"))
       .where(where)

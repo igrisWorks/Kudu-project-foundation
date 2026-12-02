@@ -32,6 +32,7 @@ type SqlQueryer = Pick<PoolClient, "query">;
 
 const applicationTables = [
   "assets",
+  "applications",
   "data_sources",
   "events",
   "data_source_event_mappings",

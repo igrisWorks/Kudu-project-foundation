@@ -219,7 +219,7 @@ export function verifySqliteIntegrity(raw: BetterSqlite3.Database): void {
     throw new Error("The local SQLite database contains foreign-key errors. The database was not reset or deleted.");
   }
   const requiredTables = [
-    "assets", "data_sources", "events", "source_records",
+    "assets", "applications", "data_sources", "events", "source_records",
     "data_source_event_mappings", "source_sync_runs",
   ];
   const present = new Set((raw.prepare(

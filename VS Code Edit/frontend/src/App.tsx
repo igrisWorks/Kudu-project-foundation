@@ -7,7 +7,8 @@ import HomePage from "./pages/HomePage";
 import { AssetDetailPage, AssetFormPage, AssetListPage } from "./pages/AssetsPage";
 import { DataSourceDetailPage, DataSourceFormPage, DataSourceListPage } from "./pages/DataSourcesPage";
 import { EventDetailPage, EventsListPage } from "./pages/EventsPage";
-import NamespacePage from "./pages/NamespacePage";
+import NamespacePage from "./pages/namespace-dashboard/NamespacePage";
+import MachineDashboardPage from "./pages/namespace-dashboard/MachineDashboardPage";
 import SettingsPage from "./pages/SettingsPage";
 import DataExplorerPage from "./pages/DataExplorerPage";
 import VisualisationsPage from "./pages/VisualisationsPage";
@@ -97,6 +98,7 @@ export default function App() {
     <Route path="/visualisations" component={VisualisationsPage} />
     <Route path="/help"><HelpPage><PublicApiCompatibilityTests /></HelpPage></Route>
     <Route path="/namespace" component={NamespacePage} />
+    <Route path="/machines/:id/dashboard" component={MachineDashboardPage} />
     <Route path="/assets" component={AssetListPage} />
     <Route path="/assets/new"><AssetFormPage editing={false} /></Route>
     <Route path="/assets/:id/edit"><AssetFormPage editing /></Route>

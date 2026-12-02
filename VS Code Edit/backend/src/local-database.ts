@@ -15,9 +15,15 @@ const dataTables = [
     ],
   },
   {
+    name: "applications",
+    columns: [
+      "id", "machine_asset_id", "application_key", "name", "description", "created_at", "updated_at",
+    ],
+  },
+  {
     name: "data_sources",
     columns: [
-      "id", "source_key", "display_name", "source_type", "description", "configuration",
+      "id", "source_key", "display_name", "source_type", "description", "application_id", "configuration",
       "enabled", "connection_status", "ingestion_status", "last_successful_sync_at",
       "last_error_summary", "created_at", "updated_at",
     ],
@@ -246,6 +252,7 @@ export class LocalDatabaseManager {
           DELETE FROM data_source_sync_runs;
           DELETE FROM data_source_event_mappings;
           DELETE FROM data_sources;
+          DELETE FROM applications;
           DELETE FROM assets;
         `);
         for (const table of dataTables) {

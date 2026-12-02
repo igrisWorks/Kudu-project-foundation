@@ -159,6 +159,7 @@ export interface DataSourceRecord {
   displayName: string;
   sourceType: DataSourceType;
   description: string | null;
+  applicationId: string | null;
   configuration: DataSourceConfigurationMetadata;
   enabled: boolean;
   connectionStatus: ConnectorStatus;
@@ -273,6 +274,7 @@ export interface DataSourceCreateInput {
   sourceType: DataSourceType;
   description?: string | null;
   configuration: DataSourceConfigurationInput;
+  applicationId?: string | null;
   enabled?: boolean;
 }
 
@@ -282,8 +284,67 @@ export interface DataSourceUpdateInput {
   sourceType?: DataSourceType;
   description?: string | null;
   configuration?: DataSourceConfigurationInput;
+  applicationId?: string | null;
   enabled?: boolean;
 }
+
+export interface ApplicationRecord {
+  id: string;
+  machineAssetId: string;
+  applicationKey: string;
+  name: string;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApplicationCreateInput {
+  machineAssetId: string;
+  applicationKey: string;
+  name: string;
+  description?: string | null;
+}
+
+export interface ApplicationUpdateInput {
+  machineAssetId?: string;
+  applicationKey?: string;
+  name?: string;
+  description?: string | null;
+}
+
+export interface NamespaceSourceSummary {
+  id: string;
+  sourceKey: string;
+  displayName: string;
+  sourceType: DataSourceType;
+  sourceTimezone: string | null;
+  applicationId: string;
+  enabled: boolean;
+  connectionStatus: ConnectorStatus;
+  ingestionStatus: ConnectorStatus;
+  lastSuccessfulSyncAt: string | null;
+  lastErrorSummary: string | null;
+  rawRecordCount: number;
+  normalizedEventCount: number;
+  latestRecordAt: string | null;
+}
+
+export interface NamespaceApplicationSummary {
+  application: ApplicationRecord;
+  sources: NamespaceSourceSummary[];
+}
+
+export interface NamespaceMachineSummary {
+  machine: AssetRecord;
+  applications: NamespaceApplicationSummary[];
+  applicationCount: number;
+  sourceCount: number;
+  rawRecordCount: number;
+  normalizedEventCount: number;
+  latestSuccessfulSyncAt: string | null;
+}
+
+export interface NamespaceMachineListResponse extends Page<NamespaceMachineSummary> {}
 
 export interface Page<T> {
   items: T[];
@@ -304,6 +365,10 @@ export interface EventSourceReference {
   id: string;
   sourceKey: string;
   displayName: string;
+  applicationId?: string | null;
+  applicationName?: string | null;
+  machineId?: string | null;
+  machineName?: string | null;
 }
 
 export interface EventAssetReference {
@@ -445,6 +510,8 @@ export interface EventListFilters {
 
 export interface ExplorerEventQuery {
   sourceId?: string;
+  machineId?: string;
+  applicationId?: string;
   search?: string;
   eventType?: string;
   from?: string;
@@ -457,6 +524,12 @@ export interface ExplorerEventQuery {
 
 export interface ExplorerRecordQuery {
   sourceId?: string;
+  machineId?: string;
+  applicationId?: string;
+  includeRawPayload?: boolean;
+  timestampField?: string;
+  from?: string;
+  to?: string;
   search?: string;
   page: number;
   pageSize: number;
@@ -483,6 +556,7 @@ export interface ExplorerRecordSummary {
   fieldCount: number;
   fieldNames: string[];
   preview: Record<string, string>;
+  rawRecord?: JsonObject;
 }
 
 export interface ExplorerRecordDetail extends ExplorerRecordSummary {

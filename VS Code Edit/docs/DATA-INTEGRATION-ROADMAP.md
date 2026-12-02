@@ -4,12 +4,12 @@
 
 Implemented for REST/JSON/CSV:
 
-- `POST /api/v1/data-sources/discover` performs one bounded REST `GET` or a safe, read-only local file inspection only after an operator selects **Discover & Preview**.
+- `POST /api/v1/data-sources/discover` performs one bounded REST `GET` or a safe, read-only local file inspection only after an operator selects **Test connection & discover**. The REST form accepts a complete endpoint URL and preserves the existing split configuration contract.
 - JSON discovery finds record arrays under nested JSON objects; CSV discovery inspects headers and sample values. More than one candidate requires an explicit selection.
 - The preview reports field types, redacted examples, alias-based suggestions and confidence, ambiguity, required-field validation, normalized values, and registered asset-key matches. Unmatched identifiers are not associated automatically.
 - The source form allows changing or excluding suggestions. Saving accepted suggestions creates or updates an editable mapping draft. Validation and activation remain separate operator actions.
-- Nested JSON file collections require an active mapping. With no active mapping, the existing top-level CSV/JSON parser and payload behavior remain unchanged.
-- Unmapped event fields remain available in the event payload and original-record provenance. REST sync and file import remain explicit, separate actions.
+- Nested JSON file collections and REST sync/import work without a mapping and retain original nested payloads as raw source records. An active mapping is needed only for optional canonical event normalization.
+- Unmapped event fields remain available in the raw source record and any normalized event payload/provenance. REST sync and file import remain explicit, separate actions.
 - Mapped timestamps support Unix epoch seconds/milliseconds and explicitly zoned date strings. Timezone-free date strings are rejected instead of guessed.
 
 ### `/faults` acceptance
@@ -28,6 +28,12 @@ Implemented:
 - Additive PostgreSQL and SQLite migrations; Local SQLite backup/restore includes run history.
 
 Verified with disposable SQLite and HTTP fixtures, including offset/page/cursor strategies, date parameters, restart/resume, retries, duplicate conflicts, and asset-match statuses. The live `/faults` acceptance and PostgreSQL integration execution remain unverified in this environment.
+
+## Machine, application, and source traceability
+
+The namespace model is explicit and additive: active machine assets contain registered applications, and a data source may be assigned to one application. Existing sources remain unassigned until an operator selects the association. Raw records and event history remain source-scoped and are not copied or re-keyed when displayed in the machine dashboard.
+
+Machine dashboards filter records and normalized events by machine, application, source, search, and supported time range. Raw time filters require one source and an explicitly selected payload timestamp path; the configured source timezone is used only for offset-less values. Ingestion time is not substituted for occurrence time. Category/state distributions and numeric time series are source-specific and do not infer units or combine fields across sources.
 
 ## Milestone 3 — operations and schema governance
 

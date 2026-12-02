@@ -889,7 +889,7 @@ function parseBearerToken(configuration: Extract<StoredSourceConfiguration, { ki
 
 function endpointUrl(configuration: Extract<StoredSourceConfiguration, { kind: "rest_api" }>): URL | undefined {
   const endpointPath = configuration.endpointPath;
-  if (!endpointPath || endpointPath.length > 512 || /[?#\\\0]/.test(endpointPath) || endpointPath.includes("://")) {
+  if (endpointPath === undefined || endpointPath.length > 512 || /[?#\\\0]/.test(endpointPath) || endpointPath.includes("://")) {
     return undefined;
   }
   const parts = endpointPath.split("/");

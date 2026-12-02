@@ -50,12 +50,23 @@ interface AssetsTable {
   archived_at: Date | null;
 }
 
+interface ApplicationsTable {
+  id: Generated<string>;
+  machine_asset_id: string;
+  application_key: string;
+  name: string;
+  description: string | null;
+  created_at: TimestampColumn;
+  updated_at: TimestampColumn;
+}
+
 interface DataSourcesTable {
   id: Generated<string>;
   source_key: string;
   display_name: string;
   source_type: DataSourceType;
   description: string | null;
+  application_id: string | null;
   configuration: ColumnType<StoredSourceConfiguration, string, string>;
   enabled: boolean;
   connection_status: Generated<ConnectorStatus>;
@@ -141,6 +152,7 @@ interface SourceSyncRunsTable extends Omit<DataSourceSyncRunsTable, "mapping_ver
 
 export interface Database {
   assets: AssetsTable;
+  applications: ApplicationsTable;
   data_sources: DataSourcesTable;
   events: EventsTable;
   source_records: SourceRecordsTable;

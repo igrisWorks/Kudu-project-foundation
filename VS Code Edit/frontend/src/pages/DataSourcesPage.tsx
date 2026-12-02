@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useLocation, useParams } from "wouter";
-import { DATA_SOURCE_TYPES, SUGGESTED_PAYLOAD_TARGETS, type DataSourceConfigurationInput, type DataSourceDiscoveryResult, type DataSourceEventMapping, type DataSourceRecord, type DataSourceType, type EventMappingDefinition, type FileImportResult, type Page, type RestApiAuthMode, type RestPaginationConfiguration, type RestSyncResult, type SuggestedTargetField } from "@kudu/shared";
-import { activateDataSourceEventMapping, ApiError, createDataSource, createDataSourceEventMapping, deleteDataSource, discoverDataSource, getDataSource, importDataSourceFile, listDataSourceEventMappings, listDataSources, listRestSyncRuns, resumeRestSyncRun, syncRestDataSource, updateDataSource, updateDataSourceEventMapping, validateDataSourceEventMapping } from "../api";
+import { DATA_SOURCE_TYPES, SUGGESTED_PAYLOAD_TARGETS, type DataSourceConfigurationInput, type DataSourceDiscoveryResult, type DataSourceEventMapping, type DataSourceRecord, type DataSourceType, type EventMappingDefinition, type FileImportResult, type NamespaceMachineSummary, type Page, type RestApiAuthMode, type RestPaginationConfiguration, type RestSyncResult, type SuggestedTargetField } from "@kudu/shared";
+import { activateDataSourceEventMapping, ApiError, createDataSource, createDataSourceEventMapping, deleteDataSource, discoverDataSource, getDataSource, importDataSourceFile, listDataSourceEventMappings, listDataSources, listNamespaceMachines, listRestSyncRuns, resumeRestSyncRun, syncRestDataSource, updateDataSource, updateDataSourceEventMapping, validateDataSourceEventMapping } from "../api";
 import { ConnectorBadge, displayError, EmptyState, ErrorState, Field, formatDate, ListPagination, LoadingState, PageIntro } from "../components/RegistryUI";
 
 const PAGE_SIZE = 15;
@@ -65,6 +65,41 @@ function parseQueryParametersText(value: string): Record<string, string> {
   }
   if (totalCharacters > 4096) throw new Error("The combined query parameters must be at most 4096 characters.");
   return parameters;
+}
+
+function restUrlFromConfiguration(
+  baseUrl: string,
+  endpointPath: string,
+  queryParameters: Record<string, string>,
+): string {
+  const base = new URL(baseUrl);
+  const prefix = base.pathname.replace(/\/+$/, "");
+  const suffix = endpointPath.replace(/^\/+/, "");
+  const url = new URL(`${prefix}/${suffix}`, base.origin);
+  for (const [name, value] of Object.entries(queryParameters)) url.searchParams.set(name, value);
+  return url.href;
+}
+
+function parseCompleteRestUrl(value: string): {
+  baseUrl: string;
+  endpointPath: string;
+  queryParameters: Record<string, string>;
+} {
+  const url = new URL(value.trim());
+  if (!["http:", "https:"].includes(url.protocol) || !url.hostname || url.username || url.password || url.hash) {
+    throw new Error("Use an HTTP or HTTPS endpoint URL without embedded credentials or a fragment.");
+  }
+  const entries = [...url.searchParams.entries()];
+  if (new Set(entries.map(([name]) => name)).size !== entries.length) {
+    throw new Error("The endpoint URL cannot repeat query parameter names; configure repeated values in the source API itself.");
+  }
+  const queryParameters = Object.fromEntries(entries);
+  parseQueryParametersText(JSON.stringify(queryParameters));
+  return {
+    baseUrl: url.origin,
+    endpointPath: url.pathname.replace(/^\/+/, ""),
+    queryParameters,
+  };
 }
 
 function DataSourceListPage() {
@@ -244,7 +279,7 @@ function DataSourceDetailPage() {
           : <><strong>Manual source.</strong> This reference record does not connect or start ingestion.</>}
     </div>
     {cfg.kind === "json_file" && cfg.recordsPath && <div className="notice">
-      <strong>Nested JSON collection selected.</strong> Import requires an active event mapping. Discovery and draft creation do not activate it.
+      <strong>Nested JSON collection selected.</strong> Imports retain each original record without a mapping; normalization is optional. Discovery and draft creation do not activate a mapping.
     </div>}
     {suggestedMappingStatus === "failed" && <div className="notice error" role="status" data-testid="notice-suggested-mapping">
       The source was saved, but its suggested mapping draft could not be saved. Review or create a draft in Event mapping.
@@ -507,7 +542,7 @@ function EventMappingPanel({ sourceId, restSource = false }: { sourceId: string;
     {!loading && <>
       {activeMapping
         ? <p data-testid="text-active-mapping">Active version {activeMapping.version}. New imports and REST syncs use this version; existing events are unchanged.</p>
-        : <p data-testid="text-no-active-mapping">{restSource ? "No active mapping. REST sync requires an active event mapping." : "No active mapping. File imports keep the existing field behavior."}</p>}
+        : <p data-testid="text-no-active-mapping">{restSource ? "No active mapping. REST sync still stores raw source records; mapping is needed only for optional event normalization." : "No active mapping. File imports retain raw records, with normalization optional."}</p>}
       <ul className="mapping-version-list" data-testid="list-mapping-versions">
         {mappings.map((mapping) => <li key={mapping.id}>
           <strong>v{mapping.version}</strong>
@@ -537,7 +572,7 @@ function EventMappingPanel({ sourceId, restSource = false }: { sourceId: string;
           <button className="button button-primary" type="button" onClick={() => void activateDraft()} disabled={busy || dirty || !draftMapping.validatedAt || draftMapping.validationErrors.length > 0} data-testid="button-activate-mapping">Activate version {draftMapping.version}</button>
         </div>
       </div>}
-      {mappings.length === 0 && <p className="field-hint">{restSource ? "Create, validate, and activate a mapping before syncing." : "Without an active mapping, imports use the current CSV/JSON field behavior."}</p>}
+      {mappings.length === 0 && <p className="field-hint">{restSource ? "Sync stores raw records without a mapping. Create, validate, and activate one only if event normalization is needed." : "Imports store original records without a mapping; event normalization remains optional."}</p>}
     </>}
   </section>;
 }
@@ -773,7 +808,9 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
   const [loadError, setLoadError] = useState("");
   const [sourceKey, setSourceKey] = useState(""); const [displayName, setDisplayName] = useState("");
   const [type, setType] = useState<DataSourceType>("rest_api"); const [description, setDescription] = useState("");
-  const [baseUrl, setBaseUrl] = useState(""); const [relativePath, setRelativePath] = useState("");
+  const [baseUrl, setBaseUrl] = useState(""); const [fullRestUrl, setFullRestUrl] = useState("");
+  const [applicationId, setApplicationId] = useState(""); const [namespaceMachines, setNamespaceMachines] = useState<NamespaceMachineSummary[]>([]);
+  const [relativePath, setRelativePath] = useState("");
   const [queryParametersText, setQueryParametersText] = useState("{}");
   const [sourceTimezone, setSourceTimezone] = useState("");
   const [endpointPath, setEndpointPath] = useState(""); const [recordsPath, setRecordsPath] = useState("");
@@ -818,6 +855,16 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
     setter(value);
     clearDiscovery();
   }
+  function changeQueryParameters(value: string) {
+    changeConfiguration(setQueryParametersText, value);
+    try {
+      const parameters = parseQueryParametersText(value);
+      const current = parseCompleteRestUrl(fullRestUrl);
+      setFullRestUrl(restUrlFromConfiguration(current.baseUrl, current.endpointPath, parameters));
+    } catch {
+      // Validation keeps malformed or incomplete query text from being saved.
+    }
+  }
   function hostnameFromUrl(value: string): string {
     try {
       return new URL(value).hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
@@ -833,11 +880,30 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
       /^::ffff:127(?:\.\d{1,3}){3}$/i.test(hostname);
   }
   const restHostname = hostnameFromUrl(baseUrl);
-  function changeBaseUrl(value: string) {
-    if (trustPrivateHost && hostnameFromUrl(value) !== restHostname) {
+  function changeFullRestUrl(value: string) {
+    setFullRestUrl(value);
+    setFieldErrors(current => {
+      const next = { ...current };
+      delete next.fullRestUrl;
+      delete next.baseUrl;
+      delete next.endpointPath;
+      delete next.queryParameters;
+      return next;
+    });
+    try {
+      const parsed = parseCompleteRestUrl(value);
+      if (trustPrivateHost && hostnameFromUrl(parsed.baseUrl) !== restHostname) setTrustPrivateHost(false);
+      setBaseUrl(parsed.baseUrl);
+      setEndpointPath(parsed.endpointPath);
+      setQueryParametersText(JSON.stringify(parsed.queryParameters, null, 2));
+      clearDiscovery();
+    } catch {
+      setBaseUrl("");
+      setEndpointPath("");
+      setQueryParametersText("{}");
       setTrustPrivateHost(false);
+      clearDiscovery();
     }
-    changeConfiguration(setBaseUrl, value);
   }
   function configurationFromForm(): DataSourceConfigurationInput {
     if (type === "rest_api") {
@@ -1025,6 +1091,23 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
     return () => { active = false; };
   }, [editing, id]);
   useEffect(() => {
+    let active = true;
+    const loadNamespace = async () => {
+      try {
+        const first = await listNamespaceMachines({ page: 1, pageSize: 100 });
+        const pages = [first];
+        for (let page = 2; page <= Math.ceil(first.total / first.pageSize); page += 1) {
+          pages.push(await listNamespaceMachines({ page, pageSize: 100 }));
+        }
+        if (active) setNamespaceMachines(pages.flatMap(result => result.items));
+      } catch {
+        if (active) setNamespaceMachines([]);
+      }
+    };
+    void loadNamespace();
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
     if (!editing) { setInitialLoading(false); return; }
     let active = true;
     setInitialLoading(true); setLoadError("");
@@ -1036,6 +1119,12 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
         setBaseUrl(record.configuration.baseUrl);
         setQueryParametersText(JSON.stringify(record.configuration.queryParameters ?? {}, null, 2));
         setEndpointPath(record.configuration.endpointPath ?? "");
+        setFullRestUrl(restUrlFromConfiguration(
+          record.configuration.baseUrl,
+          record.configuration.endpointPath ?? "",
+          record.configuration.queryParameters ?? {},
+        ));
+        setApplicationId(record.applicationId ?? "");
         setRecordsPath(record.configuration.recordsPath ?? "");
         setSourceTimezone(record.configuration.sourceTimezone ?? "");
         setAuthMode(record.configuration.authMode ?? "none");
@@ -1086,12 +1175,19 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
     if (!sourceKey.trim()) errors.sourceKey = "Source key is required.";
     if (!displayName.trim()) errors.displayName = "Display name is required.";
     if (type === "rest_api") {
-      if (!baseUrl.trim()) errors.baseUrl = "REST base URL is required.";
-      else { try { const url = new URL(baseUrl); if (url.protocol !== "http:" && url.protocol !== "https:") errors.baseUrl = "Use an HTTP or HTTPS URL."; } catch { errors.baseUrl = "Enter a valid absolute URL."; } }
-      if (!endpointPath.trim()) errors.endpointPath = "Endpoint path is required.";
+      let completeUrl: URL | undefined;
+      if (!fullRestUrl.trim()) errors.fullRestUrl = "A complete REST API URL is required.";
+      else {
+        try {
+          completeUrl = new URL(fullRestUrl.trim());
+          parseCompleteRestUrl(fullRestUrl);
+        } catch (cause) {
+          errors.fullRestUrl = cause instanceof Error ? cause.message : "Enter a valid absolute HTTP or HTTPS URL.";
+        }
+      }
       if (authMode === "bearer" && !credentialConfigured && !credentialRef.trim()) errors.credentialRef = "A bearer token environment-variable reference is required.";
-      if (authMode === "bearer" && baseUrl.trim()) {
-        try { if (new URL(baseUrl).protocol !== "https:") errors.authMode = "Bearer authentication requires HTTPS."; } catch { /* Base URL error is shown above. */ }
+      if (authMode === "bearer" && completeUrl) {
+        if (completeUrl.protocol !== "https:") errors.authMode = "Bearer authentication requires HTTPS.";
       }
       try {
         parseQueryParametersText(queryParametersText);
@@ -1157,7 +1253,15 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
     const configuration = configurationFromForm();
     setBusy(true);
     try {
-      const input = { sourceKey: sourceKey.trim(), displayName: displayName.trim(), sourceType: type, description: description.trim() || null, configuration, enabled };
+      const input = {
+        sourceKey: sourceKey.trim(),
+        displayName: displayName.trim(),
+        sourceType: type,
+        description: description.trim() || null,
+        configuration,
+        applicationId: applicationId || null,
+        enabled,
+      };
       const saved = editing ? await updateDataSource(id, input) : await createDataSource(input);
       let mappingNotice = "";
       const discoveryIsCurrent = discovery !== null
@@ -1203,9 +1307,9 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
   if (loadError) return <main className="page-main"><ErrorState title="Could not open data source" message={loadError} retry={() => setLoadAttempt(value => value + 1)} back="/data-sources" /></main>;
   return <main className="page-main">
     <div className="detail-heading"><Link href={editing ? `/data-sources/${encodeURIComponent(id)}` : "/data-sources"} className="back-link" data-testid="link-cancel-data-source">← {editing ? "Data source record" : "All data sources"}</Link>
-      <PageIntro eyebrow={editing ? "REGISTRY / SOURCE / EDIT" : "REGISTRY / SOURCE / NEW"} title={editing ? "Edit data source" : "Register data source"} description="Record configuration metadata. This workflow does not establish a connection or start ingestion." />
+      <PageIntro eyebrow={editing ? "REGISTRY / SOURCE / EDIT" : "REGISTRY / SOURCE / NEW"} title={editing ? "Edit data source" : "Register data source"} description="Configure a source and explicitly assign it to an application if appropriate. Test and preview REST data before saving; sync and import remain separate actions." />
     </div>
-    <div className="notice"><strong>Actions are on demand.</strong> Saving or enabling a source does not contact it. After saving, choose Discover data to inspect a REST endpoint or local file. Import and sync are separate operator actions.</div>
+    <div className="notice"><strong>Actions are on demand.</strong> Saving or enabling a source does not contact it. You can test and preview a REST endpoint before or after saving; import and sync are separate operator actions.</div>
     {error && <div className="notice error" role="alert" data-testid="error-data-source-submit">{error}</div>}
     {validation && <div className="notice error" role="status" data-testid="validation-data-source">{validation}</div>}
     <section className="form-layout"><form className="form-panel" onSubmit={submit} noValidate>
@@ -1215,14 +1319,24 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
         <div className="field"><label htmlFor="data-source-type">Source type</label><select id="data-source-type" data-testid="select-data-source-type" value={type} onChange={event => { setType(event.target.value as DataSourceType); setFieldErrors({}); setClearCredential(false); setRecordsPath(""); setQueryParametersText("{}"); setSourceTimezone(""); setTrustPrivateHost(false); clearDiscovery(); }} aria-describedby="source-type-hint">{DATA_SOURCE_TYPES.map(value => <option value={value} key={value}>{sourceLabels[value]}</option>)}</select><span className="field-hint" id="source-type-hint">Changing type replaces the configuration metadata on save.</span></div>
         <div className="field"><label className="field-label">Record state</label><label className="check-row"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} data-testid="checkbox-source-enabled" /><span><strong>Enabled</strong><br /><span className="field-hint">Metadata only; no connector is started.</span></span></label></div>
         <div className="field span-2"><label htmlFor="source-description">Description</label><textarea id="source-description" data-testid="input-source-description" value={description} onChange={event => setDescription(event.target.value)} placeholder="Purpose, ownership, or operational context" /></div>
+        <div className="field span-2">
+          <label htmlFor="source-application">Machine application · optional</label>
+          <select id="source-application" data-testid="select-source-application" value={applicationId} onChange={event => setApplicationId(event.target.value)}>
+            <option value="">Not assigned</option>
+            {namespaceMachines.flatMap(machine => machine.applications.map(({ application }) => (
+              <option key={application.id} value={application.id}>{machine.machine.name} → {application.name} · {application.applicationKey}</option>
+            )))}
+          </select>
+          <span className="field-hint">Assign this source explicitly. Existing unassigned sources and records are not linked automatically.</span>
+        </div>
       </div>
       <div className="form-section"><h2>Type-specific configuration</h2><p>Only configuration fields supported by the selected source type are shown.</p></div>
       {type === "rest_api" && <div className="form-grid">
         <div className="field span-2">
-          <label htmlFor="rest-base-url">REST base URL *</label>
-          <input id="rest-base-url" data-testid="input-rest-base-url" value={baseUrl} onChange={event => changeBaseUrl(event.target.value)} placeholder="https://host.example/api" aria-invalid={Boolean(fieldErrors.baseUrl)} aria-describedby={fieldErrors.baseUrl ? "rest-base-url-error" : undefined} />
-          {fieldErrors.baseUrl && <span className="field-error" id="rest-base-url-error" data-testid="error-source-base-url">{fieldErrors.baseUrl}</span>}
-          <span className="field-hint">Saving does not make a request. Discovery and sync are separate, explicit GET actions.</span>
+          <label htmlFor="rest-full-url">Complete REST API URL *</label>
+          <input id="rest-full-url" data-testid="input-rest-full-url" value={fullRestUrl} onChange={event => changeFullRestUrl(event.target.value)} placeholder="https://host.example/api/machines/status?limit=100" aria-invalid={Boolean(fieldErrors.fullRestUrl || fieldErrors.baseUrl)} aria-describedby={fieldErrors.fullRestUrl || fieldErrors.baseUrl ? "rest-full-url-error" : undefined} />
+          {(fieldErrors.fullRestUrl || fieldErrors.baseUrl) && <span className="field-error" id="rest-full-url-error" data-testid="error-source-full-url">{fieldErrors.fullRestUrl || fieldErrors.baseUrl}</span>}
+          <span className="field-hint">Paste the full endpoint. The URL is split into the existing safe base URL, endpoint path and query-parameter settings when saved.</span>
           <label className="check-row">
             <input
               type="checkbox"
@@ -1241,16 +1355,10 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
           </label>
         </div>
         <div className="field span-2">
-          <label htmlFor="rest-endpoint-path">Endpoint path *</label>
-          <input id="rest-endpoint-path" data-testid="input-rest-endpoint-path" value={endpointPath} onChange={event => changeConfiguration(setEndpointPath, event.target.value)} placeholder="v1/events" aria-invalid={Boolean(fieldErrors.endpointPath)} />
-          {fieldErrors.endpointPath && <span className="field-error">{fieldErrors.endpointPath}</span>}
-          <span className="field-hint">Relative to the base URL. Only GET is supported.</span>
-        </div>
-        <div className="field span-2">
           <label htmlFor="rest-query-parameters">Query parameters · optional</label>
-          <textarea id="rest-query-parameters" rows={4} data-testid="input-rest-query-parameters" value={queryParametersText} onChange={event => changeConfiguration(setQueryParametersText, event.target.value)} placeholder={'{"latitude":"52.52","timezone":"Europe/Berlin"}'} aria-invalid={Boolean(fieldErrors.queryParameters)} />
+           <textarea id="rest-query-parameters" rows={4} data-testid="input-rest-query-parameters" value={queryParametersText} onChange={event => changeQueryParameters(event.target.value)} placeholder={'{"latitude":"52.52","timezone":"Europe/Berlin"}'} aria-invalid={Boolean(fieldErrors.queryParameters)} />
           {fieldErrors.queryParameters && <span className="field-error" data-testid="error-source-query-parameters">{fieldErrors.queryParameters}</span>}
-          <span className="field-hint">Enter a JSON object of non-secret parameter names and text values. Credentials must use the bearer-token environment reference.</span>
+          <span className="field-hint">URL parameters are parsed here and can be edited. Use non-secret names and text values; credentials must use the bearer-token environment reference.</span>
         </div>
         <div className="field">
           <label htmlFor="rest-auth-mode">Authentication</label>
@@ -1357,12 +1465,13 @@ function DataSourceFormPage({ editing }: { editing: boolean }) {
         <span className="field-hint">Optional IANA zone used only for timestamps without an offset. KuduNS does not infer the zone from this computer. Ambiguous or nonexistent daylight-saving times must include an explicit offset.</span>
       </div>}
       {type === "manual" && <div className="notice" data-testid="notice-manual-source">Manual source is a reference record. No external connection or ingestion is available.</div>}
-      {editing && type !== "manual" && <>
-        <div className="form-section" id="discover-data" data-testid="section-discover-data"><h2>Discover data</h2><p>Discovery makes one bounded REST GET or up to three pages using the configured pagination, or reads the selected local file. It does not import, create assets, or activate a mapping.</p></div>
+      {type !== "manual" && <>
+        <div className="form-section" id="discover-data" data-testid="section-discover-data"><h2>Test connection and discover</h2><p>Discovery makes one bounded REST GET or up to three pages using the configured pagination, or reads the selected local file. It previews the response before saving and does not import, create assets, or activate a mapping.</p></div>
         {discoveryError && <div className="notice error" role="alert" data-testid="error-data-discovery">{discoveryError}</div>}
         <div className="form-actions"><button className="button" type="button" onClick={() => void runDiscovery()} disabled={busy || discoveryBusy} data-testid="button-discover-source">
-          {discoveryBusy ? "Discovering…" : "Discover data"}
+          {discoveryBusy ? "Testing and discovering…" : "Test connection & discover"}
         </button></div>
+        {discovery && <p className="field-hint" role="status" data-testid="status-rest-discovery-success">Connection succeeded. Review the actual response below before saving.</p>}
         {discovery && <DiscoveryReview
           result={discovery}
           selectedPath={selectedRecordPath}

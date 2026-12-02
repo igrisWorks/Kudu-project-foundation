@@ -20,6 +20,7 @@ export default function AppShell({
       <div className="rail-section-label">WORKSPACE</div>
       <nav className="primary-nav" aria-label="Primary navigation">
         <Link href="/data-sources" aria-current={location.startsWith("/data-sources") ? "page" : undefined} data-testid="nav-data-sources">Data sources</Link>
+        <Link href="/namespace" aria-current={location === "/namespace" || location.startsWith("/machines/") ? "page" : undefined} data-testid="nav-namespace">Unified namespace</Link>
         <Link href="/data-explorer" aria-current={location.startsWith("/data-explorer") ? "page" : undefined} data-testid="nav-data-explorer">Data explorer</Link>
         <Link href="/visualisations" aria-current={location.startsWith("/visualisations") ? "page" : undefined} data-testid="nav-visualisations">Visualisations</Link>
         <Link href="/help" aria-current={location.startsWith("/help") ? "page" : undefined} data-testid="nav-help">Help &amp; tutorials</Link>

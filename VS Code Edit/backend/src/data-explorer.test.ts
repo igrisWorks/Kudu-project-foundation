@@ -285,3 +285,184 @@ test("raw source records are explorable, exportable, and preserved with sync che
   assert.equal(restoredRun.mapping_version, null);
   assert.deepEqual(restoredRun.checkpoint, { cursor: "next-page", cursorHashes: ["page-1"] });
 });
+
+test("machine namespace keeps explicit lineage and filters raw time with the source timezone", async context => {
+  const directory = await mkdtemp(join(tmpdir(), "kuduns-namespace-explorer-"));
+  const manager = await LocalDatabaseManager.create(join(directory, "data"));
+  const machineId = randomUUID();
+  const sourceId = randomUUID();
+  await manager.db.insertInto("assets").values({
+    id: machineId,
+    asset_key: "line-7-press-2",
+    name: "Press 2",
+    asset_type: "machine",
+    description: null,
+    parent_asset_id: null,
+    external_identifiers: "[]",
+    archived_at: null,
+  }).execute();
+  const app = await createApp({
+    db: manager.db,
+    localMode: true,
+    localDatabase: manager,
+    logLevel: "silent",
+  });
+  context.after(async () => {
+    await app.close();
+    await manager.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const createdApplication = await app.inject({
+    method: "POST",
+    url: "/api/v1/applications",
+    headers: { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000" },
+    payload: {
+      machineAssetId: machineId,
+      applicationKey: "press-control",
+      name: "Press Control",
+      description: "Operator application",
+    },
+  });
+  assert.equal(createdApplication.statusCode, 201, createdApplication.body);
+  const applicationId = createdApplication.json().id as string;
+  assert.equal(createdApplication.json().machineAssetId, machineId);
+  assert.equal(createdApplication.json().applicationKey, "press-control");
+
+  await manager.db.insertInto("data_sources").values({
+    id: sourceId,
+    source_key: "press-faults",
+    display_name: "Press faults",
+    source_type: "rest_api",
+    description: null,
+    application_id: applicationId,
+    configuration: JSON.stringify({
+      kind: "rest_api",
+      baseUrl: "https://plant.example",
+      endpointPath: "api/faults",
+      sourceTimezone: "Europe/Berlin",
+    }),
+    enabled: true,
+  }).execute();
+
+  const originalRecords = [
+    { occurredAt: "2025-12-18T09:51:23.962", message: "Guard open", faultCode: "G-02", active: true, cams: [{ id: "cam-1", state: "ready" }] },
+    { occurredAt: "2025-12-18T10:51:23.962", message: "Pressure high", faultCode: "P-14", active: false, cams: [] },
+    { occurredAt: "2026-10-25T02:30:00", message: "Ambiguous local time", faultCode: null, active: null, cams: [{ state: "unknown" }] },
+  ];
+  for (let index = 0; index < originalRecords.length; index += 1) {
+    const record = originalRecords[index]!;
+    await storeSourceRecord(manager.db, {
+      sourceId,
+      sourceRecordId: `press-${index + 1}`,
+      deduplicationKey: `press-${index + 1}`,
+      rawRecord: record,
+      provenance: { sourceKey: "press-faults", originalPayload: record },
+    });
+  }
+  await ingestEvent(manager.db, {
+    sourceId,
+    sourceRecordId: "press-event-1",
+    eventType: "fault.alarm",
+    occurredAt: "2025-12-18T08:51:23.962Z",
+    sourceTimestamp: "2025-12-18T09:51:23.962",
+    deduplicationKey: "press-event-1",
+    payload: { message: "Guard open", nested: { cams: originalRecords[0]!.cams } },
+    provenance: { sourceKey: "press-faults" },
+  });
+
+  const namespace = await app.inject({
+    method: "GET",
+    url: "/api/v1/namespace/machines?page=1&pageSize=100",
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(namespace.statusCode, 200, namespace.body);
+  const machine = namespace.json().items.find((item: { machine: { id: string } }) => item.machine.id === machineId);
+  assert.equal(machine.applicationCount, 1);
+  assert.equal(machine.sourceCount, 1);
+  assert.equal(machine.rawRecordCount, 3);
+  assert.equal(machine.normalizedEventCount, 1);
+  assert.equal(machine.applications[0].application.id, applicationId);
+  assert.equal(machine.applications[0].sources[0].sourceTimezone, "Europe/Berlin");
+
+  const machineRecords = await app.inject({
+    method: "GET",
+    url: `/api/v1/explorer/records?machineId=${machineId}&applicationId=${applicationId}&sourceId=${sourceId}&includeRawPayload=true&page=1&pageSize=10`,
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(machineRecords.statusCode, 200, machineRecords.body);
+  assert.equal(machineRecords.json().total, 3);
+  const firstRawRecord = machineRecords.json().items.find((item: { sourceRecordId: string }) => item.sourceRecordId === "press-1");
+  assert.deepEqual(firstRawRecord.rawRecord.cams, originalRecords[0]!.cams);
+
+  const machineEvents = await app.inject({
+    method: "GET",
+    url: `/api/v1/explorer/events?machineId=${machineId}&applicationId=${applicationId}&sourceId=${sourceId}`,
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(machineEvents.statusCode, 200, machineEvents.body);
+  assert.equal(machineEvents.json().total, 1);
+  assert.equal(machineEvents.json().items[0].source.applicationId, applicationId);
+  assert.deepEqual(machineEvents.json().items[0].payload.nested.cams, originalRecords[0]!.cams);
+
+  const timestampField = encodeURIComponent(JSON.stringify(["occurredAt"]));
+  const dateFiltered = await app.inject({
+    method: "GET",
+    url: `/api/v1/explorer/records?machineId=${machineId}&applicationId=${applicationId}&sourceId=${sourceId}&includeRawPayload=true&timestampField=${timestampField}&from=2025-12-18T08%3A00%3A00.000Z&to=2025-12-18T09%3A30%3A00.000Z&page=1&pageSize=10`,
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(dateFiltered.statusCode, 200, dateFiltered.body);
+  assert.equal(dateFiltered.json().total, 1, "source-local time is converted with Europe/Berlin, not ingested_at");
+  assert.equal(dateFiltered.json().items[0].sourceRecordId, "press-1");
+  assert.deepEqual(dateFiltered.json().items[0].rawRecord, originalRecords[0]);
+  const dateFilteredSummary = await app.inject({
+    method: "GET",
+    url: `/api/v1/explorer/records?sourceId=${sourceId}&timestampField=${timestampField}&from=2025-12-18T08%3A00%3A00.000Z&to=2025-12-18T09%3A30%3A00.000Z`,
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(dateFilteredSummary.statusCode, 200, dateFilteredSummary.body);
+  assert.equal("rawRecord" in dateFilteredSummary.json().items[0], false, "time filtering does not override raw payload opt-in");
+  const dateFilteredExport = await app.inject({
+    method: "GET",
+    url: `/api/v1/explorer/records/export?format=json&applicationId=${applicationId}&sourceId=${sourceId}&timestampField=${timestampField}&from=2025-12-18T08%3A00%3A00.000Z&to=2025-12-18T09%3A30%3A00.000Z`,
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(dateFilteredExport.statusCode, 200, dateFilteredExport.body);
+  assert.equal(dateFilteredExport.json().items.length, 1);
+  assert.deepEqual(dateFilteredExport.json().items[0].rawRecord, originalRecords[0]);
+
+  const json = await app.inject({
+    method: "GET",
+    url: `/api/v1/explorer/records/export?format=json&applicationId=${applicationId}`,
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(json.statusCode, 200, json.body);
+  assert.equal(json.json().items.length, 3);
+  assert.equal(json.json().items[0].source.applicationId, applicationId);
+  assert.equal(json.json().items[0].source.machineId, machineId);
+  assert.ok(json.json().items.some((item: { rawRecord: unknown }) => JSON.stringify(item.rawRecord).includes("cam-1")));
+
+  const csv = await app.inject({
+    method: "GET",
+    url: `/api/v1/explorer/records/export?format=csv&applicationId=${applicationId}`,
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(csv.statusCode, 200, csv.body);
+  assert.ok(csv.body.indexOf("application_id") < csv.body.indexOf("source_record_id"));
+  assert.match(csv.body, /press-control|Press Control/);
+  assert.match(csv.body, /originalPayload/);
+
+  const xlsx = await app.inject({
+    method: "GET",
+    url: `/api/v1/explorer/records/export?format=xlsx&applicationId=${applicationId}`,
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal(xlsx.statusCode, 200, xlsx.body);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Buffer.from(xlsx.rawPayload) as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+  const worksheet = workbook.getWorksheet("Source records");
+  assert.ok(worksheet);
+  const headings = worksheet.getRow(1).values as unknown[];
+  assert.ok(headings.indexOf("application_id") < headings.indexOf("source_record_id"));
+  assert.ok((worksheet.getRow(2).values as unknown[]).some(value =>
+    typeof value === "string" && value.includes("originalPayload")));
+});

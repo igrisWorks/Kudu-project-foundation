@@ -6,6 +6,9 @@ import type {
   AssetStatusFilter,
   AssetType,
   AssetUpdateInput,
+  ApplicationCreateInput,
+  ApplicationRecord,
+  ApplicationUpdateInput,
   DataSourceCreateInput,
   DataSourceConfigurationInput,
   DataSourceDiscoveryResult,
@@ -29,6 +32,8 @@ import type {
   HealthResponse,
   IngestEventInput,
   IngestEventResponse,
+  NamespaceMachineListResponse,
+  NamespaceMachineSummary,
   Page,
   RestSyncResult,
   RestSyncRunsResponse,
@@ -231,6 +236,34 @@ export function deleteAsset(id: string): Promise<{ outcome: "deleted"; eventsUna
   return request(`/api/v1/assets/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+export function listNamespaceMachines(query: { page?: number; pageSize?: number; search?: string } = {}): Promise<NamespaceMachineListResponse> {
+  const params = new URLSearchParams();
+  params.set("page", String(query.page ?? 1));
+  params.set("pageSize", String(query.pageSize ?? 100));
+  if (query.search?.trim()) params.set("search", query.search.trim());
+  return request(`/api/v1/namespace/machines?${params}`);
+}
+
+export async function listAllNamespaceMachines(): Promise<NamespaceMachineSummary[]> {
+  const first = await listNamespaceMachines({ page: 1, pageSize: 100 });
+  const pages = await Promise.all(
+    Array.from({ length: Math.max(0, Math.ceil(first.total / first.pageSize) - 1) }, (_, index) =>
+      listNamespaceMachines({ page: index + 2, pageSize: 100 })),
+  );
+  return [first, ...pages].flatMap(result => result.items);
+}
+
+export function createApplication(input: ApplicationCreateInput): Promise<ApplicationRecord> {
+  return request("/api/v1/applications", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateApplication(id: string, input: ApplicationUpdateInput): Promise<ApplicationRecord> {
+  return request(`/api/v1/applications/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
 export function listDataSources(
   query: ListQuery & { sourceType?: DataSourceType; enabled?: DataSourceEnabledFilter },
 ): Promise<Page<DataSourceRecord>> {
@@ -372,7 +405,9 @@ export function getEvent(id: string): Promise<EventDetail> {
 
 function explorerQueryPath(path: string, query: ExplorerEventQuery): string {
   const params = new URLSearchParams();
-  for (const key of ["sourceId", "search", "eventType", "from", "to", "sortBy", "sortDirection"] as const) {
+  for (const key of [
+    "sourceId", "machineId", "applicationId", "search", "eventType", "from", "to", "sortBy", "sortDirection",
+  ] as const) {
     const value = query[key];
     if (value) {
       const isLocalDateFilter = (key === "from" || key === "to") && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
@@ -392,10 +427,16 @@ export function listExplorerEvents(query: ExplorerEventQuery): Promise<Page<Even
 
 function explorerRecordQueryPath(path: string, query: ExplorerRecordQuery): string {
   const params = new URLSearchParams();
-  for (const key of ["sourceId", "search", "sortBy", "sortDirection"] as const) {
+  for (const key of [
+    "sourceId", "machineId", "applicationId", "timestampField", "from", "to", "search", "sortBy", "sortDirection",
+  ] as const) {
     const value = query[key];
-    if (value) params.set(key, value);
+    if (value) {
+      const isLocalDateFilter = (key === "from" || key === "to") && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+      params.set(key, isLocalDateFilter ? new Date(value).toISOString() : value);
+    }
   }
+  if (query.includeRawPayload) params.set("includeRawPayload", "true");
   params.set("page", String(query.page));
   params.set("pageSize", String(query.pageSize));
   const suffix = params.toString();

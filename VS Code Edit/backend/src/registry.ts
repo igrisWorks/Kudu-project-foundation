@@ -230,6 +230,7 @@ function toDataSourceRecord(row: {
   display_name: string;
   source_type: DataSourceType;
   description: string | null;
+  application_id: string | null;
   configuration: StoredSourceConfiguration;
   enabled: boolean;
   connection_status: DataSourceRecord["connectionStatus"];
@@ -245,6 +246,7 @@ function toDataSourceRecord(row: {
     displayName: row.display_name,
     sourceType: row.source_type,
     description: row.description,
+    applicationId: row.application_id,
     configuration: sourceConfigurationMetadata(row.source_type, row.configuration),
     enabled: row.enabled,
     connectionStatus: row.connection_status,
@@ -318,6 +320,25 @@ async function ensureParent(
     if (cycle.rows.length > 0) {
       throw new ApiFailure(400, "PARENT_CYCLE", "The selected parent would create an asset hierarchy cycle.");
     }
+  }
+}
+
+async function ensureApplication(db: Kysely<Database>, applicationId: string | null | undefined): Promise<void> {
+  if (!applicationId) return;
+  const application = await db.selectFrom("applications as ap")
+    .innerJoin("assets as machine", "machine.id", "ap.machine_asset_id")
+    .select("ap.id")
+    .where("ap.id", "=", applicationId)
+    .where("machine.asset_type", "=", "machine")
+    .where("machine.archived_at", "is", null)
+    .executeTakeFirst();
+  if (!application) {
+    throw new ApiFailure(
+      400,
+      "INVALID_APPLICATION",
+      "Choose an application belonging to an active machine.",
+      { applicationId: "The selected application is unavailable or its machine is archived." },
+    );
   }
 }
 
@@ -493,12 +514,27 @@ export function registerRegistryRoutes(app: FastifyInstance, db: Kysely<Database
       else await sql`SELECT pg_advisory_xact_lock(7224, 2)`.execute(transaction);
       const currentQuery = () => transaction
         .selectFrom("assets")
-        .select(["id", "parent_asset_id"])
+        .select(["id", "parent_asset_id", "asset_type"])
         .where("id", "=", id);
       const current = isSqliteDatabase(transaction)
         ? await currentQuery().executeTakeFirst()
         : await currentQuery().forUpdate().executeTakeFirst();
       if (!current) throw new ApiFailure(404, "NOT_FOUND", "Asset not found.");
+      const losingMachineRole = current.asset_type === "machine" &&
+        ((input.assetType !== undefined && input.assetType !== "machine") || input.archived === true);
+      if (losingMachineRole) {
+        const applications = await transaction.selectFrom("applications")
+          .select(eb => eb.fn.countAll<number>().as("total"))
+          .where("machine_asset_id", "=", id)
+          .executeTakeFirstOrThrow();
+        if (Number(applications.total) > 0) {
+          throw new ApiFailure(
+            409,
+            "MACHINE_HAS_APPLICATIONS",
+            "Move or reassign this machine's applications before changing its type or archiving it.",
+          );
+        }
+      }
       if (
         input.parentAssetId !== undefined &&
         input.parentAssetId !== current.parent_asset_id
@@ -565,6 +601,7 @@ export function registerRegistryRoutes(app: FastifyInstance, db: Kysely<Database
 
   app.post("/api/v1/data-sources", async (request, reply) => {
     const input = validateDataSourceCreate(request.body);
+    await ensureApplication(db, input.applicationId);
     const storedConfiguration = mergeRestCredential(input.configuration, undefined);
     const row = await db
       .insertInto("data_sources")
@@ -574,6 +611,7 @@ export function registerRegistryRoutes(app: FastifyInstance, db: Kysely<Database
         display_name: input.displayName,
         source_type: input.sourceType,
         description: input.description ?? null,
+        application_id: input.applicationId ?? null,
         configuration: JSON.stringify(storedConfiguration),
         enabled: input.enabled ?? true,
       })
@@ -590,6 +628,7 @@ export function registerRegistryRoutes(app: FastifyInstance, db: Kysely<Database
   app.patch<{ Params: { id: string } }>("/api/v1/data-sources/:id", async (request) => {
     const id = validateUuidParameter(request.params.id, "data source");
     const input = validateDataSourceUpdate(request.body);
+    if (input.applicationId !== undefined) await ensureApplication(db, input.applicationId);
     const current = await db
       .selectFrom("data_sources")
       .select(["id", "source_type", "configuration"])
@@ -624,6 +663,7 @@ export function registerRegistryRoutes(app: FastifyInstance, db: Kysely<Database
       update.source_type = nextType;
     }
     if (input.description !== undefined) update.description = input.description;
+    if (input.applicationId !== undefined) update.application_id = input.applicationId;
     if (storedConfiguration) update.configuration = JSON.stringify(storedConfiguration);
     if (input.enabled !== undefined) update.enabled = input.enabled;
 

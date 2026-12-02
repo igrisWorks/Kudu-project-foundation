@@ -19,6 +19,7 @@ import type { LocalDatabaseManager } from "./local-database.js";
 import { registerDataDiscoveryRoutes } from "./data-discovery.js";
 import { registerDataExplorerRoutes } from "./data-explorer.js";
 import { registerSourceRecordExplorerRoutes } from "./source-record-explorer.js";
+import { registerNamespaceRoutes } from "./namespace.js";
 
 interface AppOptions {
   db: Kysely<Database>;
@@ -182,6 +183,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     registerLocalDatabaseRoutes(app, options.localDatabase);
   }
   registerRegistryRoutes(app, options.db);
+  registerNamespaceRoutes(app, options.db);
   registerEventRoutes(app, options.db);
   registerDataExplorerRoutes(app, options.db);
   registerSourceRecordExplorerRoutes(app, options.db);
