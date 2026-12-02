@@ -417,7 +417,13 @@ async function updateApplication(
       }
     }
     await transaction.updateTable("applications")
-      .set({ ...input, updated_at: new Date() })
+      .set({
+        ...(input.machineAssetId !== undefined ? { machine_asset_id: input.machineAssetId } : {}),
+        ...(input.applicationKey !== undefined ? { application_key: input.applicationKey } : {}),
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        updated_at: new Date(),
+      })
       .where("id", "=", id)
       .execute();
     const updated = await transaction.selectFrom("applications")

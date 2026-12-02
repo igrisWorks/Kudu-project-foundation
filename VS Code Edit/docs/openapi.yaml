@@ -1345,9 +1345,9 @@ components:
               description: HTTP(S) URL without credentials, query parameters, or fragments.
             endpointPath:
               type: string
-              minLength: 1
+              minLength: 0
               maxLength: 512
-              description: Relative path appended to the base URL path.
+              description: Optional relative path appended to the base URL path; empty selects the base path root.
             method:
               type: string
               enum: [GET]

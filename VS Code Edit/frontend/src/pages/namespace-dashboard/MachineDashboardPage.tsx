@@ -195,7 +195,11 @@ export default function MachineDashboardPage() {
       const input: ApplicationUpdateInput = { name: editForm.name, description: editForm.description, machineAssetId: editForm.machineAssetId };
       await updateApplication(application.id, input);
       setEditOpen(false);
-      await loadNamespace();
+      if (editForm.machineAssetId !== machine?.machine.id) {
+        setLocation(`/machines/${encodeURIComponent(editForm.machineAssetId)}/dashboard`);
+      } else {
+        await loadNamespace();
+      }
     } catch (error) { setEditError(messageOf(error)); }
     finally { setSaving(false); }
   };
@@ -285,8 +289,8 @@ export default function MachineDashboardPage() {
         <div className="ns-modal-heading"><div><span className="ns-overline">APPLICATION / UPDATE</span><h2 id="md-edit-title">Edit application</h2></div><button type="button" className="ns-icon-button" aria-label="Close dialog" onClick={() => setEditOpen(false)} disabled={saving} data-testid="button-close-edit-application">×</button></div>
         {editError && <div role="alert" className="ns-alert" data-testid="error-edit-application"><p>{editError}</p></div>}
         <form className="ns-form" onSubmit={event => void submitEdit(event)}>
-          <label>Application name<input required value={editForm.name} onChange={event => setEditForm({ ...editForm, name: event.target.value })} data-testid="input-edit-application-name" /></label>
-          <label>Description<textarea value={editForm.description} onChange={event => setEditForm({ ...editForm, description: event.target.value })} data-testid="input-edit-application-description" /></label>
+          <label>Application name<input required maxLength={160} value={editForm.name} onChange={event => setEditForm({ ...editForm, name: event.target.value })} data-testid="input-edit-application-name" /></label>
+          <label>Description<textarea maxLength={2000} value={editForm.description} onChange={event => setEditForm({ ...editForm, description: event.target.value })} data-testid="input-edit-application-description" /></label>
           <label>Machine association<select value={editForm.machineAssetId} onChange={event => setEditForm({ ...editForm, machineAssetId: event.target.value })} data-testid="select-edit-application-machine">{namespace.map(item => <option key={item.machine.id} value={item.machine.id}>{item.machine.name} · {item.machine.assetKey}</option>)}</select></label>
           <div className="ns-form-actions"><button type="button" className="button" onClick={() => setEditOpen(false)} disabled={saving} data-testid="button-cancel-edit-application">Cancel</button><button type="submit" className="button button-primary" disabled={saving} data-testid="button-submit-edit-application">{saving ? "Saving…" : "Save changes"}</button></div>
         </form>

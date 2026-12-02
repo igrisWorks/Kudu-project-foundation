@@ -169,7 +169,7 @@ test("the raw-record migration adds sync history without replacing legacy tables
   }
 });
 
-test("PostgreSQL and SQLite raw-record migrations contain no destructive table DDL", async () => {
+test("PostgreSQL and SQLite forward migrations contain no destructive table DDL", async () => {
   const sqliteMigration = await readFile(
     new URL("../../database/sqlite-migrations/0003_raw_source_records.sql", import.meta.url),
     "utf8",
@@ -178,8 +178,67 @@ test("PostgreSQL and SQLite raw-record migrations contain no destructive table D
     new URL("../../database/migrations/0006_raw_source_records.sql", import.meta.url),
     "utf8",
   );
-  for (const migration of [sqliteMigration, postgresMigration]) {
-    assert.doesNotMatch(migration, /\b(?:DROP|ALTER|TRUNCATE|RENAME)\b/i);
+  const sqliteNamespaceMigration = await readFile(
+    new URL("../../database/sqlite-migrations/0004_machine_applications.sql", import.meta.url),
+    "utf8",
+  );
+  const postgresNamespaceMigration = await readFile(
+    new URL("../../database/migrations/0007_machine_applications.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(sqliteNamespaceMigration, /CREATE TABLE applications/i);
+  assert.match(sqliteNamespaceMigration, /ALTER TABLE data_sources\s+ADD COLUMN application_id/i);
+  assert.match(postgresNamespaceMigration, /CREATE TABLE (?:[\w]+\.)?applications/i);
+  assert.match(postgresNamespaceMigration, /ALTER TABLE (?:[\w]+\.)?data_sources\s+ADD COLUMN application_id/i);
+  for (const migration of [sqliteMigration, postgresMigration, sqliteNamespaceMigration, postgresNamespaceMigration]) {
+    assert.doesNotMatch(migration, /\b(?:DROP|TRUNCATE|RENAME|DELETE\s+FROM|UPDATE)\b/i);
+  }
+});
+
+test("machine and application migration preserves existing SQLite source records", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "kuduns-existing-record-upgrade-"));
+  const legacyMigrations = join(directory, "migrations-through-0003");
+  const currentMigrations = fileURLToPath(new URL("../../database/sqlite-migrations/", import.meta.url));
+  await mkdir(legacyMigrations);
+  const raw = new BetterSqlite3(":memory:");
+  const originalPayload = JSON.stringify({ occurredAt: "2026-11-05T10:00:00Z", nested: { value: 7 } });
+  try {
+    for (const name of [
+      "0001_initial_local_schema.sql",
+      "0002_data_source_sync_runs.sql",
+      "0003_raw_source_records.sql",
+    ]) {
+      await writeFile(join(legacyMigrations, name), await readFile(join(currentMigrations, name)));
+    }
+    await runSqliteMigrations(raw, legacyMigrations);
+    raw.prepare("INSERT INTO data_sources (id, source_key, display_name, source_type) VALUES (?, ?, ?, ?)")
+      .run("source-existing-record", "existing-record-source", "Existing record source", "rest_api");
+    raw.prepare(`INSERT INTO source_records (
+      id, source_id, deduplication_key, ingestion_fingerprint, raw_record, raw_bytes, field_count, field_names
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      "record-existing", "source-existing-record", "record-key-existing", "a".repeat(64),
+      originalPayload, Buffer.byteLength(originalPayload), 2, '["occurredAt","nested"]',
+    );
+
+    assert.deepEqual(await runSqliteMigrations(raw, currentMigrations), ["0004_machine_applications.sql"]);
+    assert.deepEqual(
+      raw.prepare("SELECT source_id, deduplication_key, raw_record FROM source_records WHERE id = ?")
+        .get("record-existing"),
+      {
+        source_id: "source-existing-record",
+        deduplication_key: "record-key-existing",
+        raw_record: originalPayload,
+      },
+    );
+    assert.equal(
+      (raw.prepare("SELECT application_id FROM data_sources WHERE id = ?")
+        .get("source-existing-record") as { application_id: string | null }).application_id,
+      null,
+    );
+    assert.deepEqual(raw.pragma("foreign_key_check"), []);
+  } finally {
+    raw.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 

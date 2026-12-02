@@ -465,4 +465,27 @@ test("machine namespace keeps explicit lineage and filters raw time with the sou
   assert.ok(headings.indexOf("application_id") < headings.indexOf("source_record_id"));
   assert.ok((worksheet.getRow(2).values as unknown[]).some(value =>
     typeof value === "string" && value.includes("originalPayload")));
+
+  const secondMachineId = randomUUID();
+  await manager.db.insertInto("assets").values({
+    id: secondMachineId,
+    asset_key: "line-8-press-1",
+    name: "Press 1",
+    asset_type: "machine",
+    description: null,
+    parent_asset_id: null,
+    external_identifiers: "[]",
+    archived_at: null,
+  }).execute();
+  const movedApplication = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/applications/${applicationId}`,
+    headers: { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000" },
+    payload: { machineAssetId: secondMachineId, name: "Press Control Updated" },
+  });
+  assert.equal(movedApplication.statusCode, 200, movedApplication.body);
+  assert.equal(movedApplication.json().machineAssetId, secondMachineId);
+  assert.equal(movedApplication.json().name, "Press Control Updated");
+  const unchangedRecords = await manager.db.selectFrom("source_records").select("id").where("source_id", "=", sourceId).execute();
+  assert.equal(unchangedRecords.length, 3, "moving the explicit relationship does not alter or duplicate source records");
 });
